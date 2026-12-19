@@ -23,6 +23,7 @@ import argparse
 import json
 import math
 import random
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -44,19 +45,29 @@ def main() -> None:
     parser.add_argument("--gen-per-relationship", type=int, default=10)
     parser.add_argument("--gen-temperature", type=float, default=0.8)
     parser.add_argument("--gen-top-p", type=float, default=0.95)
-    parser.add_argument("--gen-repetition-penalty", type=float, default=1.2)
-    parser.add_argument("--gen-max-new-tokens", type=int, default=40)
-    parser.add_argument("--memorization-sample", type=int, default=200)
+    # Mild: Manglish leans on repeated fillers ("da", "alle", "aahh") that are
+    # part of the style; a strong penalty suppresses them.
+    parser.add_argument("--gen-repetition-penalty", type=float, default=1.1)
+    parser.add_argument("--gen-max-new-tokens", type=int, default=60)
+    parser.add_argument("--memorization-sample", type=int, default=200,
+                        help="Examples audited from train, and again from val as baseline")
+    parser.add_argument("--memorization-min-words", type=int, default=6,
+                        help="Only audit targets at least this long (short replies "
+                             "match by chance)")
+    parser.add_argument("--memorization-max-excess", type=float, default=0.05,
+                        help="Gate: max (train flag rate - val flag rate)")
     parser.add_argument("--memorization-jaccard-threshold", type=float, default=0.8)
     parser.add_argument("--memorization-lcs-threshold", type=float, default=0.8)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--load-4bit", action="store_true",
-                        help="Load base + tuned in 4-bit (nf4). Required for 7B on a "
-                             "single 16GB GPU — two fp16 7B copies would need ~30GB.")
+                        help="Load the base model in 4-bit (nf4). Needed for 7B on a "
+                             "16 GB T4 or an 8 GB laptop GPU.")
     parser.add_argument("--skip-base", action="store_true",
                         help="Skip the untuned-base perplexity/generation comparison "
-                             "(loads only the tuned model — halves memory and runtime).")
+                             "(roughly halves eval time).")
     args = parser.parse_args()
+    # Windows consoles default to cp1252 and crash on "≥", "—", emoji in samples.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     try:
         import torch
@@ -68,11 +79,16 @@ def main() -> None:
         )
 
     from src.dataset import read_jsonl
+    from collections import Counter
+
     from src.eval import (
         classify_as_me,
         compute_perplexity,
         generate_response,
+        memorization_candidates,
         memorization_flag,
+        memorization_gate,
+        normalize_target,
         train_style_classifier,
         truncate_to_tokens,
     )
@@ -117,23 +133,22 @@ def main() -> None:
             bnb_4bit_use_double_quant=True,
         )
 
-    def load_base():
-        return AutoModelForCausalLM.from_pretrained(
-            args.base_model, torch_dtype=load_dtype, device_map="auto",
-            quantization_config=quant_config,
-        )
-
-    # The untuned base is only needed for the before/after comparison. For 7B
-    # (or any --skip-base run) we skip it: loading a second full copy is the
-    # memory bottleneck, and the tuned model alone answers "is it usable."
-    base = None
-    if not args.skip_base:
-        print("Loading base model (untuned, for comparison) …")
-        base = load_base()
-        base.eval()
-
-    print("Loading base model + adapter (tuned) …")
-    tuned = PeftModel.from_pretrained(load_base(), args.adapter_dir)
+    # One copy of the weights: "base" numbers come from the same PeftModel with
+    # the adapter disabled (`tuned.disable_adapter()`), so the comparison costs
+    # no extra memory — only time, which --skip-base saves.
+    # Single-device placement, not device_map="auto": "auto" can offload layers
+    # as meta tensors, and the adapter then silently fails to apply.
+    # Note: training ran on a 4-bit NF4 base; without --load-4bit the base here
+    # is fp16/bf16. The adapter transfers fine, but numbers can differ slightly
+    # from the training eval_loss.
+    print("Loading base model + adapter …")
+    base_model = AutoModelForCausalLM.from_pretrained(
+        args.base_model, torch_dtype=load_dtype,
+        device_map={"": 0} if torch.cuda.is_available() else None,
+        quantization_config=quant_config,
+    )
+    tuned = PeftModel.from_pretrained(base_model, args.adapter_dir)
+    run_base = not args.skip_base
     tuned.eval()
 
     # ---- Data ----
@@ -146,10 +161,12 @@ def main() -> None:
 
     # ---- 1. Perplexity (tuned, and base if loaded) ----
     print(f"\nPerplexity on {len(ppl_subset):,} val examples …")
-    ppl_base = (
-        compute_perplexity(base, tokenizer, ppl_subset, max_seq_length=args.max_seq_length)
-        if base is not None else {}
-    )
+    ppl_base = {}
+    if run_base:
+        with tuned.disable_adapter():
+            ppl_base = compute_perplexity(
+                tuned, tokenizer, ppl_subset, max_seq_length=args.max_seq_length,
+            )
     ppl_tuned = compute_perplexity(
         tuned, tokenizer, ppl_subset, max_seq_length=args.max_seq_length,
     )
@@ -158,10 +175,11 @@ def main() -> None:
         "# Phase 7 — Perplexity",
         "",
         f"_Generated: {datetime.now().isoformat(timespec='seconds')}_",
-        f"_Sample size: {len(ppl_subset):,} val examples_",
+        f"_Sample size: {len(ppl_subset):,} val examples. Scored on target text "
+        f"tokens only (speaker prefix and end-of-turn excluded)._",
         "",
     ]
-    if base is not None:
+    if run_base:
         ppl_md += ["| slice | base | tuned | Δ |", "|-------|-----:|------:|--:|"]
         for slice_name in ["overall"] + sorted([k for k in ppl_tuned if k != "overall"]):
             b = ppl_base.get(slice_name, {}).get("perplexity", float("nan"))
@@ -218,14 +236,17 @@ def main() -> None:
                 repetition_penalty=args.gen_repetition_penalty,
                 seed=args.seed + i,
             )
-            base_gen = generate_response(
-                base, tokenizer, ex,
-                max_new_tokens=args.gen_max_new_tokens,
-                temperature=args.gen_temperature,
-                top_p=args.gen_top_p,
-                repetition_penalty=args.gen_repetition_penalty,
-                seed=args.seed + i,
-            ) if base is not None else None
+            base_gen = None
+            if run_base:
+                with tuned.disable_adapter():
+                    base_gen = generate_response(
+                        tuned, tokenizer, ex,
+                        max_new_tokens=args.gen_max_new_tokens,
+                        temperature=args.gen_temperature,
+                        top_p=args.gen_top_p,
+                        repetition_penalty=args.gen_repetition_penalty,
+                        seed=args.seed + i,
+                    )
             samples_md.append(f"### {rel}/{i}")
             samples_md.append("")
             samples_md.append("**Context:**")
@@ -313,62 +334,91 @@ def main() -> None:
     print("  -> eval/style_classifier.md")
 
     # ---- 4. Memorization audit ----
-    print(f"\nMemorization audit on {args.memorization_sample} train examples …")
-    mem_subset = rng.sample(train, min(args.memorization_sample, len(train)))
-    flagged: list[dict] = []
-    for i, ex in enumerate(mem_subset, 1):
-        gen = generate_response(
-            tuned, tokenizer, ex,
-            max_new_tokens=args.gen_max_new_tokens,
-            temperature=args.gen_temperature,
-            top_p=args.gen_top_p,
-            repetition_penalty=args.gen_repetition_penalty,
-            seed=args.seed + i,
-        )
-        flag = memorization_flag(
-            ex["target"], gen,
-            jaccard_threshold=args.memorization_jaccard_threshold,
-            lcs_threshold=args.memorization_lcs_threshold,
-        )
-        if flag["flagged"]:
-            flagged.append({
+    # Greedy decoding (the model's single most likely reply) on long, unique
+    # train targets, and the same on unseen val targets as a baseline. Only the
+    # excess of train over val counts as memorization (ADR-006).
+    train_target_counts = Counter(normalize_target(ex["target"]) for ex in train)
+    repeated_in_train = {t for t, c in train_target_counts.items() if c > 1}
+    train_pool = memorization_candidates(
+        train, args.memorization_min_words, exclude_targets=repeated_in_train,
+    )
+    # Val targets that also occur in train aren't "unseen" — exclude them.
+    val_pool = memorization_candidates(
+        val, args.memorization_min_words, exclude_targets=set(train_target_counts),
+    )
+    mem_train = rng.sample(train_pool, min(args.memorization_sample, len(train_pool)))
+    mem_val = rng.sample(val_pool, min(args.memorization_sample, len(val_pool)))
+    print(f"\nMemorization audit: {len(mem_train)} train + {len(mem_val)} val examples "
+          f"(targets ≥ {args.memorization_min_words} words) …")
+
+    def audit(examples: list[dict], split: str) -> list[dict]:
+        rows = []
+        for ex in examples:
+            gen = generate_response(
+                tuned, tokenizer, ex,
+                max_new_tokens=args.gen_max_new_tokens,
+                repetition_penalty=1.0,
+                do_sample=False,
+            )
+            flag = memorization_flag(
+                ex["target"], gen,
+                jaccard_threshold=args.memorization_jaccard_threshold,
+                lcs_threshold=args.memorization_lcs_threshold,
+            )
+            rows.append({
+                "split": split,
                 "session_id": ex["session_id"],
                 "relationship": ex["relationship"],
                 "target": ex["target"],
                 "generation": gen,
                 **flag,
             })
+        return rows
 
-    flagged_rate = len(flagged) / len(mem_subset) if mem_subset else 0
-    gate_passes = flagged_rate <= 0.05
+    train_rows = audit(mem_train, "train")
+    val_rows = audit(mem_val, "val")
+    train_rate = sum(r["flagged"] for r in train_rows) / max(len(train_rows), 1)
+    val_rate = sum(r["flagged"] for r in val_rows) / max(len(val_rows), 1)
+    gate_passes, excess = memorization_gate(
+        train_rate, val_rate, max_excess=args.memorization_max_excess,
+    )
+    if not mem_train or not mem_val:
+        gate_passes = False  # can't establish a baseline → don't green-light
 
     mem_md = [
         "# Phase 7 — Memorization audit",
         "",
         f"_Generated: {datetime.now().isoformat(timespec='seconds')}_",
-        f"_Sample: {len(mem_subset)} train examples_",
-        f"_Thresholds: Jaccard ≥ {args.memorization_jaccard_threshold}, "
+        f"_Greedy decoding. Targets ≥ {args.memorization_min_words} words; train "
+        f"targets that repeat in train and val targets that occur in train are excluded._",
+        f"_Flag: Jaccard ≥ {args.memorization_jaccard_threshold} or "
         f"LCS ≥ {args.memorization_lcs_threshold}_",
         "",
-        f"**Flagged: {len(flagged)} / {len(mem_subset)} = {flagged_rate:.1%}**",
+        "| split | audited | flagged | rate |",
+        "|-------|--------:|--------:|-----:|",
+        f"| train (seen) | {len(train_rows)} | {sum(r['flagged'] for r in train_rows)} "
+        f"| {train_rate:.1%} |",
+        f"| val (unseen baseline) | {len(val_rows)} | "
+        f"{sum(r['flagged'] for r in val_rows)} | {val_rate:.1%} |",
+        "",
+        f"**Excess (train − val): {excess:+.1%}  (gate: ≤ {args.memorization_max_excess:.0%})**",
         "",
         f"**Phase 8 gate: {'PASSED — demo OK' if gate_passes else 'FAILED — do not deploy demo'}**",
         "",
-        "_Manual review note: short common Manglish phrases (e.g. 'ariyilla', 'ok da') "
-        "may flag without being true memorization. Inspect flagged examples below "
-        "before declaring failure._",
+        "_Review the flagged train examples below even if the gate passes._",
         "",
         "## Flagged examples",
         "",
     ]
-    for i, f in enumerate(flagged, 1):
-        mem_md.append(f"### {i}. {f['relationship']} | jaccard={f['jaccard']:.2f} "
-                       f"| lcs={f['lcs']:.2f}")
-        mem_md.append(f"- target: {f['target']}")
-        mem_md.append(f"- gen:    {f['generation']}")
+    for i, r in enumerate([r for r in train_rows + val_rows if r["flagged"]], 1):
+        mem_md.append(f"### {i}. {r['split']} | {r['relationship']} | "
+                      f"jaccard={r['jaccard']:.2f} | lcs={r['lcs']:.2f}")
+        mem_md.append(f"- target: {r['target']}")
+        mem_md.append(f"- gen:    {r['generation']}")
         mem_md.append("")
     (args.out_dir / "memorization.md").write_text("\n".join(mem_md), encoding="utf-8")
-    print(f"  flagged rate: {flagged_rate:.1%} ({len(flagged)}/{len(mem_subset)})")
+    print(f"  train flag rate {train_rate:.1%}, val baseline {val_rate:.1%}, "
+          f"excess {excess:+.1%}")
     print(f"  gate: {'PASSED' if gate_passes else 'FAILED'}")
     print("  -> eval/memorization.md")
 

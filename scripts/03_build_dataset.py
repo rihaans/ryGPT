@@ -8,6 +8,7 @@ Relationship tagging:
 - 1 non-self speaker → 'friend'; >1 → 'group'
 - Per ADR-001 option C: relationship token is collapsed (<gf> / <friend> / <group>);
   individual <person_N> speakers stay inside the context.
+- Per ADR-012: one example per <self> *burst* (consecutive messages), not per message.
 
 Run:    python scripts/03_build_dataset.py
 """
@@ -34,7 +35,9 @@ def main() -> None:
                         help="Chat stem treated as the gf chat (default: fay)")
     parser.add_argument("--session-gap-hours", type=float, default=2.0,
                         help="see ADR-002")
-    parser.add_argument("--context-size", type=int, default=8)
+    parser.add_argument("--context-turns", type=int, default=8,
+                        help="Previous turns (speaker changes) kept as context. A turn "
+                             "is a run of consecutive messages from one speaker.")
     parser.add_argument("--val-fraction", type=float, default=0.1)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -61,7 +64,7 @@ def main() -> None:
             messages=messages,
             relationship=relationship,
             gap_hours=args.session_gap_hours,
-            context_size=args.context_size,
+            context_turns=args.context_turns,
         )
         per_chat_breakdown.append((chat_name, relationship, len(examples)))
         all_examples.extend(examples)

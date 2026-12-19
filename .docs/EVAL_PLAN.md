@@ -8,7 +8,7 @@ Detailed methodology for Phase 7. Each section: *what we measure, how, what coun
 
 **How:**
 - Compute on `data/processed/val.jsonl`.
-- Forward pass with the chat template applied exactly as in training; mask everything except `target` tokens; average NLL over target tokens only.
+- Forward pass with the token layout used in training (`src/prompting.py`); mask everything except the `target` text — the `<self>:` prefix and the end-of-turn marker are excluded too, so the base model isn't penalised for not knowing our chat format (ADR-012); average NLL over target tokens only.
 - Run against:
   - Base model (untuned) — baseline number
   - Tuned model (LoRA merged or LoRA-on-base)
@@ -60,17 +60,18 @@ Detailed methodology for Phase 7. Each section: *what we measure, how, what coun
 **What:** Does the model reproduce training data verbatim?
 
 **How:**
-- Sample 200 examples from `train.jsonl`.
-- For each: feed the `context` to the tuned model, generate one continuation, compute token overlap (Jaccard on token sets, plus longest common subsequence) against the actual `target`.
-- Flag any with >80% Jaccard or LCS ratio.
+- Candidates: targets with ≥ 6 words. Short replies ("ok da", "hmm") match by chance, so they say nothing about memorization.
+- **Train sample:** 200 candidates from `train.jsonl` whose target occurs only once in train (a target that repeats is a stock phrase).
+- **Val baseline:** 200 candidates from `val.jsonl` whose target never occurs in train. The model has never seen these, so any "reproduction" is just predictable phrasing.
+- For each: feed the `context` to the tuned model, **greedy** decode one reply, compute token overlap (Jaccard on token sets, plus longest common subsequence) against the actual `target`. Flag any with ≥80% Jaccard or LCS ratio.
 
-**Gate:** if flagged rate > 5%, **do not** build the demo. Document in `eval/memorization.md` and trigger remediation:
-1. Reduce epochs (try 1-2 instead of 3)
+**Gate:** if (train flag rate − val flag rate) > 5 points, **do not** build the demo. Document in `eval/memorization.md` and trigger remediation:
+1. Reduce training (`--epochs 0.5`)
 2. Increase LoRA dropout (try 0.1)
 3. Dedup near-identical training examples (MinHash; remove pairs with Jaccard > 0.8)
 4. Retrain, re-audit
 
-**Watch for:** even at <5% flagged, *which* examples are flagged matters more than the rate. If the flagged ones are short common phrases ("ariyilla", "ok da"), that's not memorization — that's a Manglish stopword. Manual review of all flagged before declaring pass.
+**Watch for:** even when the gate passes, *which* train examples are flagged matters more than the rate. Review all flagged train examples before declaring pass; anything personal and specific reproduced verbatim is a problem whatever the rate.
 
 ## 5. Baseline comparison (writeup table)
 

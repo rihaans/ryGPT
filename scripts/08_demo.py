@@ -45,11 +45,13 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=7860)
     parser.add_argument("--skip-gate", action="store_true",
                         help="Bypass the memorization-audit gate (NOT RECOMMENDED).")
-    parser.add_argument("--max-new-tokens", type=int, default=40)
+    parser.add_argument("--max-new-tokens", type=int, default=60)
+    parser.add_argument("--load-4bit", action="store_true",
+                        help="Load the base model in 4-bit (needed for 7B on an 8 GB GPU).")
     parser.add_argument("--temperature", type=float, default=0.8)
     parser.add_argument("--top-p", type=float, default=0.95)
-    parser.add_argument("--repetition-penalty", type=float, default=1.2,
-                        help="1.0 = none, 1.2 = mild (suppresses 'Aaah Aah Aaah' loops)")
+    parser.add_argument("--repetition-penalty", type=float, default=1.1,
+                        help="1.0 = none. Raise toward 1.2 if you see 'Aaah Aah Aaah' loops.")
     args = parser.parse_args()
 
     # ---- Gate ----
@@ -63,7 +65,7 @@ def main() -> None:
         import gradio as gr
         import torch
         from peft import PeftModel
-        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     except ImportError as e:
         raise SystemExit(
             f"Missing dep ({e.name}). Install: pip install gradio + the GPU training stack."
@@ -79,17 +81,11 @@ def main() -> None:
         with cfg_path.open(encoding="utf-8") as f:
             args.base_model = json.load(f)["base_model"]
 
-    from src.dataset import chat_stop_token_ids
-    from src.eval import manglish_bad_word_ids, structural_stopping_criteria
-
     # ---- Load ----
     print(f"Loading tokenizer from {args.adapter_dir} …")
     tokenizer = AutoTokenizer.from_pretrained(args.adapter_dir, use_fast=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-    stop_ids = chat_stop_token_ids(tokenizer)
-    print("Building banned-script token list (one-time, scans the vocab) …")
-    bad_word_ids = manglish_bad_word_ids(tokenizer)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if torch.cuda.is_available():
@@ -109,52 +105,48 @@ def main() -> None:
     # tensors and never actually apply (a no-op copy), so the "tuned" model
     # was actually just the untouched base model. Loading directly onto one
     # device avoids that entirely.
-    base = AutoModelForCausalLM.from_pretrained(
-        args.base_model, torch_dtype=load_dtype,
-    ).to(device)
-
-    print(f"Attaching LoRA adapter from {args.adapter_dir} …")
-    model = PeftModel.from_pretrained(base, args.adapter_dir).to(device)
+    if args.load_4bit:
+        if device.type != "cuda":
+            raise SystemExit("--load-4bit needs a CUDA GPU.")
+        base = AutoModelForCausalLM.from_pretrained(
+            args.base_model, torch_dtype=load_dtype, device_map={"": 0},
+            quantization_config=BitsAndBytesConfig(
+                load_in_4bit=True, bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=load_dtype, bnb_4bit_use_double_quant=True,
+            ),
+        )
+        print(f"Attaching LoRA adapter from {args.adapter_dir} …")
+        model = PeftModel.from_pretrained(base, args.adapter_dir)
+    else:
+        base = AutoModelForCausalLM.from_pretrained(
+            args.base_model, torch_dtype=load_dtype,
+        ).to(device)
+        print(f"Attaching LoRA adapter from {args.adapter_dir} …")
+        model = PeftModel.from_pretrained(base, args.adapter_dir).to(device)
     model.eval()
 
-    SELF = "<self>"
+    from src.eval import generate_response
+    from src.prompting import split_bubbles
 
     def respond(relationship: str, other_speaker: str, incoming_message: str) -> str:
-        """Single-turn generation: given a fresh incoming message, produce a reply."""
+        """Single-turn generation: given a fresh incoming message, produce a reply burst."""
         if not incoming_message.strip():
             return ""
-        rel_token = f"<{relationship}>"
-        speaker = other_speaker.strip() or "<person_1>"
-        messages = [
-            {"role": "system", "content": rel_token},
-            {"role": "user", "content": f"{speaker}: {incoming_message.strip()}"},
-        ]
-        prompt = tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True,
+        example = {
+            "relationship_token": f"<{relationship}>",
+            "context": [{
+                "speaker": other_speaker.strip() or "<person_1>",
+                "text": incoming_message.strip(),
+            }],
+        }
+        reply = generate_response(
+            model, tokenizer, example,
+            max_new_tokens=args.max_new_tokens,
+            temperature=args.temperature,
+            top_p=args.top_p,
+            repetition_penalty=args.repetition_penalty,
         )
-        inputs = tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(
-            next(model.parameters()).device
-        )
-        prompt_len = inputs["input_ids"].shape[1]
-        with torch.no_grad():
-            out = model.generate(
-                **inputs,
-                max_new_tokens=args.max_new_tokens,
-                do_sample=True,
-                temperature=args.temperature,
-                top_p=args.top_p,
-                repetition_penalty=args.repetition_penalty,
-                pad_token_id=tokenizer.pad_token_id or tokenizer.eos_token_id,
-                eos_token_id=stop_ids,
-                stopping_criteria=structural_stopping_criteria(tokenizer, prompt_len),
-                bad_words_ids=bad_word_ids,
-            )
-        new_tokens = out[0, prompt_len:]
-        text = tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
-        # Strip any leading speaker prefix the model emits.
-        if text.lower().startswith(f"{SELF.lower()}:"):
-            text = text.split(":", 1)[1].strip()
-        return text
+        return "\n".join(split_bubbles(reply))
 
     iface = gr.Interface(
         fn=respond,

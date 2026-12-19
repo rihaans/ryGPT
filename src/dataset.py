@@ -4,10 +4,13 @@ Phase 3. Reads anonymized JSON, produces train.jsonl / val.jsonl.
 
 Pipeline:
 1. Per chat: chronologically sort messages, split into sessions on >gap-hours.
-2. For each <self> message in a session with at least one prior message: build
-   a training example with the previous K messages as context.
-3. Drop examples whose target is `[media]` or empty (defensive — Phase 1 already
-   filters most of these).
+2. Group each session into *turns*: runs of consecutive messages by the same
+   speaker. I text in bursts ("hmm" / "ok" / "nale varam"), so one reply is
+   usually several WhatsApp messages in a row (ADR-012).
+3. For each <self> turn with at least one prior turn: build a training example
+   whose target is the whole burst (messages joined with "\n") and whose
+   context is the previous K turns. `[media]` / empty messages are dropped from
+   the target; a burst with nothing left is skipped.
 4. Tag each example with a relationship token (`<gf>` / `<friend>` / `<group>`,
    per ADR-001 option C: collapsed relationship token, per-person speaker IDs
    preserved inside the context).
@@ -58,34 +61,55 @@ def make_session_id(chat_name: str, session: list[dict]) -> str:
     return f"{chat_name}_{first_ts.strftime('%Y-%m-%d_%H')}"
 
 
+def group_turns(messages: list[dict]) -> list[list[dict]]:
+    """Split messages into turns: maximal runs of consecutive same-speaker messages."""
+    turns: list[list[dict]] = []
+    for m in messages:
+        if turns and turns[-1][0]["speaker"] == m["speaker"]:
+            turns[-1].append(m)
+        else:
+            turns.append([m])
+    return turns
+
+
+def _is_trainable_text(text: str) -> bool:
+    return bool(text and text.strip()) and text.strip() != "[media]"
+
+
 def build_examples_from_session(
     session: list[dict],
     session_id: str,
     relationship: Relationship,
-    context_size: int,
+    context_turns: int,
 ) -> list[dict]:
-    """For every <self> message with prior context, emit one training example."""
+    """For every <self> turn (burst) with prior context, emit one training example.
+
+    The target is the whole burst joined with "\n". Context is the previous
+    `context_turns` turns, flattened back into individual messages.
+    """
     examples: list[dict] = []
     relationship_token = f"<{relationship}>"
-    for i, msg in enumerate(session):
-        if msg["speaker"] != SELF_TOKEN:
+    turns = group_turns(session)
+    for i, turn in enumerate(turns):
+        if turn[0]["speaker"] != SELF_TOKEN or i == 0:
             continue
-        target = msg["text"]
-        if not target or target == "[media]":
+        texts = [m["text"] for m in turn if _is_trainable_text(m["text"])]
+        if not texts:
             continue
-        start = max(0, i - context_size)
-        context = session[start:i]
-        if not context:
-            continue
+        ctx_turns = turns[max(0, i - context_turns):i]
+        context = [
+            {"speaker": m["speaker"], "text": m["text"]}
+            for t in ctx_turns for m in t
+        ]
         examples.append({
             "session_id": session_id,
             "relationship": relationship,
             "relationship_token": relationship_token,
-            "context": [
-                {"speaker": c["speaker"], "text": c["text"]} for c in context
-            ],
-            "target": target,
+            "context": context,
+            "target": "\n".join(texts),
+            "target_msg_count": len(texts),
             "context_msg_count": len(context),
+            "context_turn_count": len(ctx_turns),
         })
     return examples
 
@@ -109,14 +133,14 @@ def build_examples_from_chat(
     messages: list[dict],
     relationship: Relationship,
     gap_hours: float,
-    context_size: int,
+    context_turns: int,
 ) -> list[dict]:
     sessions = segment_into_sessions(messages, gap_hours=gap_hours)
     out: list[dict] = []
     for session in sessions:
         sid = make_session_id(chat_name, session)
         out.extend(build_examples_from_session(
-            session, sid, relationship, context_size,
+            session, sid, relationship, context_turns,
         ))
     return out
 
@@ -176,35 +200,29 @@ def example_to_chat_messages(example: dict) -> list[dict]:
     - Each non-system turn is prefixed with the speaker token so the model can
       disambiguate who's talking in group chats and self-vs-other in 1:1.
     - The FINAL message is always assistant = the target. Loss is computed on
-      this turn only (callers must mask everything before it).
+      the target text only — see `src/prompting.py`, which owns the exact
+      prompt/completion split used by training, eval and inference.
     """
-    messages: list[dict] = [{"role": "system", "content": example["relationship_token"]}]
-
-    grouped: list[tuple[str, list[str]]] = []
-    for c in example["context"]:
-        if grouped and grouped[-1][0] == c["speaker"]:
-            grouped[-1][1].append(c["text"])
-        else:
-            grouped.append((c["speaker"], [c["text"]]))
-
-    for speaker, texts in grouped:
-        role = "assistant" if speaker == SELF_TOKEN else "user"
-        messages.append({"role": role, "content": f"{speaker}: " + "\n".join(texts)})
-
-    messages.append({
+    return example_to_prompt_messages(example) + [{
         "role": "assistant",
         "content": f"{SELF_TOKEN}: {example['target']}",
-    })
-    return messages
+    }]
 
 
 def example_to_prompt_messages(example: dict) -> list[dict]:
     """Same as example_to_chat_messages but WITHOUT the final assistant turn.
 
-    Use this for inference / eval: apply_chat_template(..., add_generation_prompt=True)
-    will produce the prompt the model should continue.
+    Only needs `relationship_token` and `context` — no `target` — so chat and
+    the demo can build prompts from live input. Use `src/prompting.py`
+    (`build_prompt_text`) to render the exact prompt the model continues.
     """
-    return example_to_chat_messages(example)[:-1]
+    messages: list[dict] = [{"role": "system", "content": example["relationship_token"]}]
+    for turn in group_turns(example["context"]):
+        speaker = turn[0]["speaker"]
+        role = "assistant" if speaker == SELF_TOKEN else "user"
+        text = "\n".join(m["text"] for m in turn)
+        messages.append({"role": role, "content": f"{speaker}: {text}"})
+    return messages
 
 
 def chat_stop_token_ids(tokenizer) -> list[int]:

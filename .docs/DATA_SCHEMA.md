@@ -80,18 +80,22 @@ One JSON object per line:
   "context": [
     {"speaker": "<person_1>", "text": "evide aano?"},
     {"speaker": "<self>",      "text": "veetil aanu"},
-    {"speaker": "<person_1>", "text": "ennu varum?"}
+    {"speaker": "<person_1>", "text": "ennu varum?"},
+    {"speaker": "<person_1>", "text": "pettannu para"}
   ],
-  "target": "ariyilla, oru manikoor കഴിഞ്ഞu maybe",
-  "context_msg_count": 3
+  "target": "ariyilla\noru manikoor kazhinju maybe",
+  "target_msg_count": 2,
+  "context_msg_count": 4,
+  "context_turn_count": 3
 }
 ```
 
-- `context` is up to N previous messages (default N=8, configurable).
-- Last entry of `context` is the message immediately preceding `target`.
-- `target` is always a `<self>` message.
-- `context` may contain interleaved `<self>` messages (my own prior messages in the same session).
-- `[media]` and empty `target` examples are dropped.
+- A **turn** is a run of consecutive messages from one speaker (ADR-012).
+- `target` is one whole `<self>` turn (a burst): its messages joined with `\n`, minus `[media]` / empty ones. A burst with nothing left is dropped.
+- `context` is the previous N turns (default N=8, `--context-turns`), flattened back into individual messages.
+- The last `context` message is always from someone else — never `<self>`.
+- `context` may contain earlier `<self>` turns from the same session.
+- Training keeps whole turns: if an example is longer than `--max-seq-length` tokens, its oldest context turns are dropped (`src/prompting.py`).
 
 **Split rule:** 90/10 by `session_id` (not by example). Identical seed → identical split.
 
@@ -102,7 +106,7 @@ Stats reported:
 - Total messages, my messages, per-chat breakdown
 - Session count, avg/median/p95 session length (msgs)
 - Token length distribution of `target` (using base model tokenizer)
-- Distribution of `context_msg_count`
+- Distributions of `context_msg_count` and `target_msg_count` (burst size)
 - Anonymization review: 20 random `target`s for manual inspection
 - Group-specific stats: how often `target` immediately follows a `<self>` vs other-speaker message, distribution of speaker counts per session
 
@@ -121,7 +125,7 @@ Decision criterion documented inline: extend if ratio ≥ 1.5x.
 - `eval/perplexity.md` — base vs tuned, broken down per relationship
 - `eval/style_classifier.md` — classifier setup, accuracy on held-out, % of tuned generations predicted as "me" + per negative-class breakdown
 - `eval/samples.md` — fixed contexts + base output + tuned output, for each relationship token, 10 samples each. Manually annotated.
-- `eval/memorization.md` — count and per-example listing of training targets reproduced with >80% token overlap
+- `eval/memorization.md` — train vs unseen-val reproduction rates (≥80% token overlap, greedy decoding, targets ≥ 6 words), the excess used by the gate, and every flagged example
 
 ## Invariants enforced by tests
 - Every record in any phase 1+ JSON has `timestamp`, `speaker`, `text` keys.

@@ -12,6 +12,7 @@ from src.dataset import (
     detect_relationship,
     example_to_chat_messages,
     example_to_prompt_messages,
+    group_turns,
     make_session_id,
     read_jsonl,
     segment_into_sessions,
@@ -86,6 +87,23 @@ def test_session_id_uses_first_message_date_and_hour():
     assert make_session_id("fay", session) == "fay_2024-08-14_22"
 
 
+# ----- Turn grouping -----
+
+def test_group_turns_merges_consecutive_same_speaker():
+    msgs = [
+        _msg("t", "<person_1>", "a"),
+        _msg("t", "<person_1>", "b"),
+        _msg("t", "<self>", "c"),
+        _msg("t", "<person_1>", "d"),
+    ]
+    turns = group_turns(msgs)
+    assert [[m["text"] for m in t] for t in turns] == [["a", "b"], ["c"], ["d"]]
+
+
+def test_group_turns_empty():
+    assert group_turns([]) == []
+
+
 # ----- Example construction -----
 
 def test_build_examples_from_session_basic():
@@ -96,7 +114,7 @@ def test_build_examples_from_session_basic():
         _msg("2024-01-01T10:03:00", "<self>", "soon"),
     ]
     examples = build_examples_from_session(
-        session, session_id="s1", relationship="gf", context_size=8,
+        session, session_id="s1", relationship="gf", context_turns=8,
     )
     assert len(examples) == 2
     assert examples[0]["target"] == "at home"
@@ -104,6 +122,47 @@ def test_build_examples_from_session_basic():
     assert examples[0]["context_msg_count"] == 1
     assert examples[1]["target"] == "soon"
     assert examples[1]["context_msg_count"] == 3  # 3 prior messages incl. earlier <self>
+    assert examples[1]["context_turn_count"] == 3
+
+
+def test_build_examples_merges_self_burst_into_one_target():
+    """Consecutive <self> messages are one reply — one example, joined with newlines."""
+    session = [
+        _msg("2024-01-01T10:00:00", "<person_1>", "evide"),
+        _msg("2024-01-01T10:01:00", "<self>", "veetil"),
+        _msg("2024-01-01T10:01:10", "<self>", "ippo varam"),
+        _msg("2024-01-01T10:01:20", "<self>", "wait"),
+    ]
+    examples = build_examples_from_session(session, "s1", "gf", 8)
+    assert len(examples) == 1
+    assert examples[0]["target"] == "veetil\nippo varam\nwait"
+    assert examples[0]["target_msg_count"] == 3
+    assert [c["text"] for c in examples[0]["context"]] == ["evide"]
+
+
+def test_build_examples_never_has_self_as_last_context_turn():
+    """After burst merging, the turn right before a target is always someone else."""
+    session = [
+        _msg("2024-01-01T10:00:00", "<person_1>", "a"),
+        _msg("2024-01-01T10:01:00", "<self>", "b"),
+        _msg("2024-01-01T10:02:00", "<self>", "c"),
+        _msg("2024-01-01T10:03:00", "<person_1>", "d"),
+        _msg("2024-01-01T10:04:00", "<self>", "e"),
+    ]
+    examples = build_examples_from_session(session, "s1", "gf", 8)
+    assert [e["target"] for e in examples] == ["b\nc", "e"]
+    assert all(e["context"][-1]["speaker"] != "<self>" for e in examples)
+
+
+def test_build_examples_drops_media_inside_burst():
+    session = [
+        _msg("2024-01-01T10:00:00", "<person_1>", "send pic"),
+        _msg("2024-01-01T10:01:00", "<self>", "[media]"),
+        _msg("2024-01-01T10:01:30", "<self>", "ithu nokku"),
+    ]
+    examples = build_examples_from_session(session, "s1", "gf", 8)
+    assert [e["target"] for e in examples] == ["ithu nokku"]
+    assert examples[0]["target_msg_count"] == 1
 
 
 def test_build_examples_skips_self_with_no_prior_context():
@@ -118,7 +177,7 @@ def test_build_examples_skips_self_with_no_prior_context():
     assert examples[0]["target"] == "how are you"
 
 
-def test_build_examples_skips_media_target():
+def test_build_examples_skips_media_only_burst():
     session = [
         _msg("2024-01-01T10:00:00", "<person_1>", "send pic"),
         _msg("2024-01-01T10:01:00", "<self>", "[media]"),
@@ -127,17 +186,23 @@ def test_build_examples_skips_media_target():
     ]
     examples = build_examples_from_session(session, "s1", "gf", 8)
     assert [e["target"] for e in examples] == ["ty"]
+    # The media-only burst still appears as context for the later reply.
+    assert {"speaker": "<self>", "text": "[media]"} in examples[0]["context"]
 
 
-def test_build_examples_context_window_limited():
-    """Context window caps the lookback."""
-    session = [_msg(f"2024-01-01T10:{i:02d}:00", "<person_1>", f"m{i}") for i in range(10)]
-    session.append(_msg("2024-01-01T10:11:00", "<self>", "target"))
-    examples = build_examples_from_session(session, "s1", "gf", context_size=4)
+def test_build_examples_context_window_counts_turns():
+    """Context window caps the lookback in turns, keeping whole turns."""
+    session = []
+    for i in range(6):
+        speaker = "<person_1>" if i % 2 == 0 else "<person_2>"
+        session.append(_msg(f"2024-01-01T10:{2*i:02d}:00", speaker, f"m{i}a"))
+        session.append(_msg(f"2024-01-01T10:{2*i+1:02d}:00", speaker, f"m{i}b"))
+    session.append(_msg("2024-01-01T10:30:00", "<self>", "target"))
+    examples = build_examples_from_session(session, "s1", "group", context_turns=2)
     assert len(examples) == 1
+    assert examples[0]["context_turn_count"] == 2
     assert examples[0]["context_msg_count"] == 4
-    # Should be the 4 most recent messages
-    assert [c["text"] for c in examples[0]["context"]] == ["m6", "m7", "m8", "m9"]
+    assert [c["text"] for c in examples[0]["context"]] == ["m4a", "m4b", "m5a", "m5b"]
 
 
 def test_build_examples_context_preserves_speaker():
@@ -187,7 +252,7 @@ def test_build_examples_from_chat_segments_and_emits():
         _msg("2024-01-01T14:01:00", "<self>", "yes"),
     ]
     examples = build_examples_from_chat(
-        "fay", msgs, relationship="gf", gap_hours=2.0, context_size=8,
+        "fay", msgs, relationship="gf", gap_hours=2.0, context_turns=8,
     )
     # Two sessions, each contributing one example.
     assert len(examples) == 2
@@ -350,6 +415,16 @@ def test_prompt_messages_omits_final_assistant():
     prompt = example_to_prompt_messages(ex)
     assert prompt == full[:-1]
     assert prompt[-1]["role"] == "user"
+
+
+def test_prompt_messages_do_not_need_a_target():
+    """chat.py / 08_demo.py build prompts from live input, with no target yet."""
+    ex = {"relationship_token": "<gf>",
+          "context": [{"speaker": "<person_3>", "text": "hi"}]}
+    assert example_to_prompt_messages(ex) == [
+        {"role": "system", "content": "<gf>"},
+        {"role": "user", "content": "<person_3>: hi"},
+    ]
 
 
 # ----- Generation stop tokens -----

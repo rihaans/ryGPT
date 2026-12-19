@@ -9,7 +9,6 @@ them, so unit tests and pipeline-only environments don't need a GPU stack.
 from __future__ import annotations
 
 import math
-import random
 from collections import Counter
 from typing import Iterable
 
@@ -65,6 +64,42 @@ def memorization_flag(
     }
 
 
+def memorization_candidates(
+    examples: list[dict],
+    min_words: int,
+    exclude_targets: set[str] | None = None,
+) -> list[dict]:
+    """Examples worth auditing: target has >= min_words words and isn't excluded.
+
+    Short targets ("ok", "hmm da") match by chance, and a target that occurs
+    more than once in training is a stock phrase, not a memorized message —
+    pass those normalized targets in `exclude_targets`.
+    """
+    exclude_targets = exclude_targets or set()
+    return [
+        ex for ex in examples
+        if len(ex["target"].split()) >= min_words
+        and normalize_target(ex["target"]) not in exclude_targets
+    ]
+
+
+def normalize_target(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def memorization_gate(
+    train_flag_rate: float, val_flag_rate: float, max_excess: float = 0.05,
+) -> tuple[bool, float]:
+    """Pass if train reproductions exceed the unseen-val baseline by <= max_excess.
+
+    The val rate is what the model "reproduces" without ever training on it
+    (shared phrasing, predictable replies). Only the excess over that is
+    attributable to memorization. Returns (passed, excess).
+    """
+    excess = train_flag_rate - val_flag_rate
+    return excess <= max_excess, excess
+
+
 # ---------- Perplexity ----------
 
 def compute_perplexity(
@@ -72,14 +107,19 @@ def compute_perplexity(
     tokenizer,
     examples: list[dict],
     max_seq_length: int = 1024,
-    batch_size: int = 4,
 ):
-    """Cross-entropy averaged over TARGET tokens only, per relationship."""
+    """Cross-entropy averaged over TARGET TEXT tokens only, per relationship.
+
+    Uses the training token layout (src/prompting.py) with the `<self>:` prefix
+    and the end-of-turn marker unscored, so base and tuned are compared only on
+    the words I actually wrote — not on chat-format boilerplate.
+    """
     import torch
-    from src.dataset import example_to_chat_messages
+    from src.prompting import build_features, end_of_turn_text
 
     model.eval()
     device = next(model.parameters()).device
+    eot = end_of_turn_text(tokenizer)
     sum_nll = Counter()
     n_tokens = Counter()
     sum_nll_all = 0.0
@@ -87,31 +127,16 @@ def compute_perplexity(
 
     with torch.no_grad():
         for ex in examples:
-            messages = example_to_chat_messages(ex)
-            full_text = tokenizer.apply_chat_template(messages, tokenize=False)
-            full_ids = tokenizer(
-                full_text,
-                truncation=True, max_length=max_seq_length,
-                add_special_tokens=False, return_tensors="pt",
-            )["input_ids"].to(device)
-
-            prefix_text = tokenizer.apply_chat_template(
-                messages[:-1], tokenize=False, add_generation_prompt=True,
+            feats = build_features(
+                tokenizer, ex, max_seq_length, eot=eot, score_end_of_turn=False,
             )
-            prefix_len = len(tokenizer(
-                prefix_text, truncation=True, max_length=max_seq_length,
-                add_special_tokens=False,
-            )["input_ids"])
-
-            if full_ids.shape[1] <= prefix_len:
-                continue  # target was truncated away
-
-            labels = full_ids.clone()
-            labels[:, :prefix_len] = -100
-
-            out = model(input_ids=full_ids, labels=labels)
-            # transformers loss is already mean across non-ignored tokens.
-            n_t = (labels != -100).sum().item()
+            if feats is None:
+                continue  # target alone exceeds max_seq_length
+            input_ids = torch.tensor([feats["input_ids"]], device=device)
+            labels = torch.tensor([feats["labels"]], device=device)
+            out = model(input_ids=input_ids, labels=labels)
+            # transformers loss is the mean over non-ignored (shifted) tokens.
+            n_t = (labels[:, 1:] != -100).sum().item()
             nll = out.loss.item() * n_t
 
             rel = ex["relationship"]
@@ -139,34 +164,36 @@ def compute_perplexity(
 
 # ---------- Generation ----------
 
-def structural_stopping_criteria(tokenizer, prompt_len: int):
-    """Stop generation on structural cues instead of relying on `<|im_end|>`.
+# Longest reply (in lines/messages) we let a generation run to.
+MAX_REPLY_LINES = 8
 
-    The base (non-instruct) Qwen2.5-1.5B checkpoint never learned a reliable
-    stop signal from LoRA fine-tuning alone (see .docs/DECISIONS.md — a
-    rank-16 adapter over 2 epochs wasn't enough capacity to override the base
-    model's "text keeps going" prior, confirmed via direct logit inspection:
-    `<|im_end|>` probability stayed near-zero at every checkpoint tested).
-    Every training target in this dataset is a single short line, so we
-    truncate generation at the first newline, or — as a backstop for garbage
-    that drifts without a newline — once a second speaker marker
-    (`<self>:` / `<person_N>:`) appears, which signals the model has started
-    hallucinating a new turn rather than finishing its own.
+def structural_stopping_criteria(tokenizer, prompt_len: int, max_lines: int = MAX_REPLY_LINES):
+    """Stop generation once the model starts writing someone else's turn.
+
+    Backstop for `<|im_end|>`: the July base-1.5B run (old prompt format)
+    rarely emitted it, so generations ran on into invented turns and noise.
+    Replies are bursts now (ADR-012) — several lines are legitimate — so we no
+    longer stop at the first newline. Instead we stop when a speaker marker
+    (`<self>:` / `<person_N>:`) appears in the generated text (the prompt
+    already ends with `<self>:`, so any marker means a new turn) or the reply
+    passes `max_lines` lines. `clean_generation` then trims the marker off.
     """
-    import re
-
+    import torch
     from transformers import StoppingCriteria, StoppingCriteriaList
 
-    speaker_marker_re = re.compile(r"<self>:|<person_\d+>:")
+    from src.prompting import hit_turn_boundary
 
-    class _StopOnStructuralCues(StoppingCriteria):
-        def __call__(self, input_ids, scores, **kwargs) -> bool:
-            text = tokenizer.decode(input_ids[0, prompt_len:], skip_special_tokens=True)
-            if "\n" in text:
-                return True
-            return len(speaker_marker_re.findall(text)) >= 2
+    class _StopOnTurnBoundary(StoppingCriteria):
+        def __call__(self, input_ids, scores, **kwargs):
+            done = [
+                hit_turn_boundary(
+                    tokenizer.decode(row[prompt_len:], skip_special_tokens=True), max_lines,
+                )
+                for row in input_ids
+            ]
+            return torch.tensor(done, dtype=torch.bool, device=input_ids.device)
 
-    return StoppingCriteriaList([_StopOnStructuralCues()])
+    return StoppingCriteriaList([_StopOnTurnBoundary()])
 
 
 # Unicode blocks that never legitimately appear in Manglish (Malayalam
@@ -232,39 +259,43 @@ def generate_response(
     max_new_tokens: int = 40,
     temperature: float = 0.8,
     top_p: float = 0.95,
-    repetition_penalty: float = 1.2,
+    repetition_penalty: float = 1.1,
     seed: int | None = None,
+    do_sample: bool = True,
 ) -> str:
-    """Generate a single response from a prompt-shaped example."""
+    """Generate one reply (possibly a multi-line burst) for a prompt-shaped example.
+
+    Prefills `<self>:` like training does, and stops on the chat end-of-turn
+    marker (base Qwen2.5 would otherwise only stop on <|endoftext|>).
+    """
     import torch
-    from src.dataset import chat_stop_token_ids, example_to_prompt_messages
+    from src.prompting import build_prompt_text, clean_generation, stop_token_ids
 
     if seed is not None:
         torch.manual_seed(seed)
 
-    messages = example_to_prompt_messages(example)
-    prompt = tokenizer.apply_chat_template(
-        messages, tokenize=False, add_generation_prompt=True,
-    )
+    prompt = build_prompt_text(tokenizer, example)
     inputs = tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(
         next(model.parameters()).device
     )
     prompt_len = inputs["input_ids"].shape[1]
+    gen_kwargs = dict(
+        max_new_tokens=max_new_tokens,
+        repetition_penalty=repetition_penalty,
+        eos_token_id=stop_token_ids(tokenizer),
+        pad_token_id=tokenizer.pad_token_id if tokenizer.pad_token_id is not None
+        else tokenizer.eos_token_id,
+        stopping_criteria=structural_stopping_criteria(tokenizer, prompt_len),
+        bad_words_ids=manglish_bad_word_ids(tokenizer),
+    )
+    if do_sample:
+        gen_kwargs.update(do_sample=True, temperature=temperature, top_p=top_p)
+    else:
+        gen_kwargs.update(do_sample=False, temperature=None, top_p=None, top_k=None)
     with torch.no_grad():
-        out = model.generate(
-            **inputs,
-            max_new_tokens=max_new_tokens,
-            do_sample=True,
-            temperature=temperature,
-            top_p=top_p,
-            repetition_penalty=repetition_penalty,
-            pad_token_id=tokenizer.pad_token_id or tokenizer.eos_token_id,
-            eos_token_id=chat_stop_token_ids(tokenizer),
-            stopping_criteria=structural_stopping_criteria(tokenizer, prompt_len),
-            bad_words_ids=manglish_bad_word_ids(tokenizer),
-        )
+        out = model.generate(**inputs, **gen_kwargs)
     new_tokens = out[0, prompt_len:]
-    return tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+    return clean_generation(tokenizer.decode(new_tokens, skip_special_tokens=True))
 
 
 # ---------- Style classifier ----------

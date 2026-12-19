@@ -17,6 +17,9 @@ peft==0.17.*
 accelerate>=1.0
 datasets>=3.0
 trl>=0.11
+
+# --- Evaluation (Phase 7): TF-IDF style classifier ---
+scikit-learn>=1.3
 # bitsandbytes is Linux/CUDA-first; install on the training box, not local Windows dev:
 #   bitsandbytes>=0.44
 

@@ -6,6 +6,8 @@ trained model. Here we only test the memorization-audit primitives.
 """
 from __future__ import annotations
 
+import pytest
+
 from src.eval import (
     jaccard_tokens,
     lcs_ratio,
@@ -94,3 +96,61 @@ def test_truncate_to_tokens_shorter_unchanged():
 
 def test_truncate_to_tokens_clipped():
     assert truncate_to_tokens("a b c d e f g h i", 4) == "a b c d"
+
+
+# ----- Memorization candidate selection + gate -----
+
+from src.eval import memorization_candidates, memorization_gate, normalize_target  # noqa: E402
+
+
+def _ex(target: str) -> dict:
+    return {"target": target, "session_id": "s", "relationship": "gf"}
+
+
+def test_normalize_target_case_and_whitespace():
+    assert normalize_target("  Ok   DA\nnale ") == "ok da nale"
+
+
+def test_memorization_candidates_filters_short_targets():
+    exs = [_ex("ok"), _ex("hmm da"), _ex("one two three four five six")]
+    out = memorization_candidates(exs, min_words=6)
+    assert [e["target"] for e in out] == ["one two three four five six"]
+
+
+def test_memorization_candidates_excludes_given_targets():
+    exs = [_ex("a b c d e f"), _ex("A  b c d e F"), _ex("g h i j k l")]
+    out = memorization_candidates(exs, min_words=6, exclude_targets={"a b c d e f"})
+    assert [e["target"] for e in out] == ["g h i j k l"]
+
+
+def test_memorization_gate_uses_excess_over_val_baseline():
+    # 12% train vs 10% val → 2 points of excess → pass.
+    passed, excess = memorization_gate(0.12, 0.10, max_excess=0.05)
+    assert passed and excess == pytest.approx(0.02)
+    # 20% train vs 5% val → 15 points → fail.
+    passed, excess = memorization_gate(0.20, 0.05, max_excess=0.05)
+    assert not passed and excess == pytest.approx(0.15)
+
+
+def test_memorization_gate_boundary_passes():
+    passed, _ = memorization_gate(0.10, 0.05, max_excess=0.05)
+    assert passed
+
+
+def test_structural_stopping_criteria_per_row():
+    """Stops a sequence only once its generated part starts another turn."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from src.eval import structural_stopping_criteria
+
+    texts = {1: "ok", 2: "\n", 3: "<person_2>:"}
+
+    class Tok:
+        def decode(self, ids, skip_special_tokens=True):
+            return "".join(texts[int(i)] for i in ids)
+
+    prompt_len = 1
+    ids = torch.tensor([[9, 1, 2, 1], [9, 1, 2, 3]])
+    texts[9] = "PROMPT <self>:"
+    (crit,) = structural_stopping_criteria(Tok(), prompt_len, max_lines=8)
+    assert crit(ids, None).tolist() == [False, True]

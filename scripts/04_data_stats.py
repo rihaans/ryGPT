@@ -146,6 +146,8 @@ def main() -> None:
         target_chars = [len(e["target"]) for e in train]
         target_words = [len(e["target"].split()) for e in train]
         ctx_msgs = [e["context_msg_count"] for e in train]
+        # Messages per target burst (ADR-012); older datasets lack the field.
+        burst_msgs = [e.get("target_msg_count", 1) for e in train]
 
         md_lines.append("## Training examples")
         md_lines.append("")
@@ -172,6 +174,7 @@ def main() -> None:
         md_lines.append("|--------|-----:|----:|----:|----:|----:|")
         md_lines.append(_pctline("target chars", target_chars))
         md_lines.append(_pctline("target words", target_words))
+        md_lines.append(_pctline("target msgs (burst)", burst_msgs))
         md_lines.append(_pctline("context msgs", ctx_msgs))
         md_lines.append("")
 
@@ -183,6 +186,8 @@ def main() -> None:
                              **{f"p{int(q*100)}": v for q, v in _percentiles(target_chars).items()}},
             "target_words": {"mean": statistics.mean(target_words),
                              **{f"p{int(q*100)}": v for q, v in _percentiles(target_words).items()}},
+            "target_msg_count": {"mean": statistics.mean(burst_msgs),
+                                 **{f"p{int(q*100)}": v for q, v in _percentiles(burst_msgs).items()}},
             "context_msg_count": {"mean": statistics.mean(ctx_msgs),
                                    **{f"p{int(q*100)}": v for q, v in _percentiles(ctx_msgs).items()}},
         }

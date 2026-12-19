@@ -69,6 +69,8 @@ Lightweight ADR-style log. Each entry: *what was decided, why, what alternatives
 
 **Cost accepted:** 7B is ~4-5x the FLOPs/step of 1.5B. Even at 1 epoch (`train_7b.py` default — the 1.5B eval_loss bottomed near epoch 1.5, so >1 epoch overfits) this is several Kaggle sessions. `train_7b.py` + notebook §6b handle cross-session checkpoint/resume; `save_steps=1000` caps lost work on a crash.
 
+**Amended 2026-12-21:** `train_7b.py` is now a thin wrapper that runs `06_train_model.py` with 7B defaults, so both sizes share the prompt format, masking, time limit and resume logic. The "same dataset, no data changes" note above no longer holds: the data is now burst-level (ADR-012), and `--max-seq-length` is 384 for both sizes.
+
 **Forces re-decision:** if 7B won't fit the T4 memory budget even at `--batch-size 1 --grad-accum 16`, fall back to 3B-Instruct (same script, `--base-model Qwen/Qwen2.5-3B-Instruct`). If eval_loss is still falling at the end of epoch 1, bump to 2.
 
 ### ADR-009 — Class imbalance across relationships (decided 2026-05-18)
@@ -92,16 +94,18 @@ Lightweight ADR-style log. Each entry: *what was decided, why, what alternatives
 
 **Why:** First smoke run (1000 examples, 1 epoch) produced **Thai script** at every speaker prefix. Root cause: adding 15 new tokens inserted random rows into the embedding + lm_head matrices. The LoRA config only trains attention/MLP — it does NOT train the embedding or lm_head. So the new rows stayed randomly initialized and the model emitted random nearby tokens at those positions.
 
-The alternatives were (a) `modules_to_save=["embed_tokens", "lm_head"]` which roughly doubles VRAM and was risky on a 24 GB box, or (b) smart embedding init (mean-of-existing) which still leaves the rows mostly stale. Fragmenting is the simplest path: the model just learns the multi-token sequence pattern from repetition (every example has `<self>:` at the start of the target).
+The alternatives were (a) `modules_to_save=["embed_tokens", "lm_head"]` which roughly doubles VRAM and was risky on a 24 GB box, or (b) smart embedding init (mean-of-existing) which still leaves the rows mostly stale. Fragmenting is the simplest path: the model just learns the multi-token sequence pattern from repetition. (Since ADR-012 the `<self>:` before the reply is prefilled in the prompt; the model still sees the pattern throughout the context.)
 
 **How to apply:** In `scripts/06_train_model.py`, `07_evaluate.py`, `08_demo.py`, `chat.py`: do NOT modify the tokenizer or model vocab size. The chat-template formatter in `src/dataset.py` puts the tokens in as plain text and that's correct.
 
 **Forces re-decision:** if Phase 7 generations show the model consistently failing to emit the speaker prefix (rather than learning the pattern), revisit by trying `modules_to_save` with reduced batch size.
 
 ### ADR-006 — Memorization gate on demo release
-**Decision:** No demo (even local Gradio) if >5% of sampled training targets are reproduced with >80% token overlap in generations.
+**Decision:** No demo (even local Gradio) if the model reproduces training targets (≥80% token overlap) more than 5 points more often than it "reproduces" unseen val targets.
 
 **Why:** Memorization at this corpus size is plausible. Personal chat content reproduced verbatim is the worst-case failure for this project.
+
+**Amended 2026-12-18:** the original gate was a raw >5% of 200 sampled train targets, with sampled decoding. 51% of per-message targets were exact duplicates of other targets ("ok", "hmm") and the median target was 2 words, so the raw rate mostly measured stock phrases. Now: targets ≥ 6 words only; train targets that repeat in train are excluded; greedy decoding; and the same audit on val targets that never appear in train gives a baseline. The gate is on train rate − val rate.
 
 **Mitigations if gate trips:** more regularization (higher LoRA dropout), fewer epochs, more aggressive dedup of near-duplicate training examples.
 
@@ -122,6 +126,24 @@ The alternatives were (a) `modules_to_save=["embed_tokens", "lm_head"]` which ro
 **Why:** This is non-public personal data. The audit cost of accidentally committing it is real. Default-deny via `.gitignore`.
 
 ---
+
+### ADR-012 — One training example per burst, not per message (decided 2026-12-18)
+**Decision:** Consecutive `<self>` messages form one target (joined with `\n`). Context is counted in turns (runs of one speaker), default 8, not raw messages. Chat output is split back into bubbles on `\n`.
+
+**Why:** I text in bursts. With one example per message, 57% of targets followed one of my own messages, so the model was trained on assistant→assistant turns, which never happen at inference, and mostly learned to emit the first fragment of a burst (median target: 2 words, 49% single-word). Merging matches how the chat demo is used.
+
+**Effect:** 301,612 → 130,102 train examples. Median target 2 → 3 words, mean 4.8; mean 2.3 messages per burst. Sequences got longer (8 turns ≈ 16 messages): mean 194 tokens, p95 320, so `--max-seq-length` went 256 → 384, with oldest context turns dropped for the ~2% that are longer. Default epochs → 1.
+
+**Forces re-decision:** if generations run on far too long (bursts merging unrelated thoughts), split bursts on an intra-burst time gap (e.g. > 10 min).
+
+### ADR-013 — `<self>:` prefix in the prompt; loss only on the reply text (decided 2026-12-18)
+**Decision:** The prompt ends `<|im_start|>assistant\n<self>:` (prefilled at inference too). Labels cover only `" " + target + <|im_end|>`. Perplexity in Phase 7 excludes the `<|im_end|>` too. Generation stops on `<|im_end|>` as well as `<|endoftext|>`. All of this lives in `src/prompting.py`, used by training, eval, chat and demo.
+
+**Why:** Under per-message examples, ~51% of supervised tokens were the identical `<`, `self`, `>:` prefix plus `<|im_end|>\n`. That diluted the loss and inflated the base-vs-tuned perplexity gap (base has never seen `<self>:`; tuned predicts it perfectly). Separately, base Qwen2.5's generation config stops only on `<|endoftext|>` (151643), not `<|im_end|>` (151645), so generation ran past the reply.
+
+**Inference backstops (from the July 1.5B run, kept):** besides the stop ids, generation bans tokens from scripts that never appear in Manglish and stops once the model starts another speaker's turn (`<self>:` / `<person_N>:`) or passes 8 lines. The July version stopped at the first newline, which would cut every multi-message burst short.
+
+**Note:** prompt and completion are tokenized separately; a test checks this equals joint tokenization with the real Qwen2.5 tokenizer, so training matches what the model sees at inference.
 
 ## Template for new entries
 ```

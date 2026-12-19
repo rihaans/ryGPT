@@ -9,7 +9,7 @@ End-to-end procedure for the Phase 6 + 7 cloud run. Total est. cost: **$4-6**, t
   - One line per snippet
   - Sources: r/Kerala posts, public Telegram Manglish channels
   - Without this, the Phase 7 style classifier just gets skipped (no error).
-- [ ] Confirm files exist locally: `data/processed/train.jsonl`, `data/processed/val.jsonl`, `data/anonymized/name_mapping.json`.
+- [ ] Confirm files exist locally: `data/processed/train.jsonl`, `data/processed/val.jsonl`. (Don't upload `name_mapping.json` — training doesn't use it and it reverses the anonymization.)
 
 ## 2. Provision the pod
 
@@ -47,7 +47,6 @@ On your laptop:
 ```powershell
 # RunPod gives you an SSH command on the pod page. Adapt it for scp:
 scp -P <pod-ssh-port> -r data\processed root@<pod-ip>:/workspace/ryGPT/data/
-scp -P <pod-ssh-port> data\anonymized\name_mapping.json root@<pod-ip>:/workspace/ryGPT/data/anonymized/
 ```
 
 ### Option B — `runpodctl send / receive` (RunPod's built-in transfer)
@@ -57,7 +56,7 @@ On your laptop, after installing runpodctl: `runpodctl send data\processed` and 
 
 ### Option C — JupyterLab upload (slowest, click-driven)
 
-Open JupyterLab from the pod page → drag-and-drop `train.jsonl` and `val.jsonl` into `data/processed/`, and `name_mapping.json` into `data/anonymized/`.
+Open JupyterLab from the pod page → drag-and-drop `train.jsonl` and `val.jsonl` into `data/processed/`.
 
 ## 5. Kick off training
 
@@ -68,15 +67,15 @@ python scripts/06_train_model.py \
     --base-model Qwen/Qwen2.5-1.5B \
     --batch-size 16 \
     --grad-accum 1 \
-    --max-seq-length 256 \
-    --epochs 3 \
+    --max-seq-length 384 \
+    --epochs 1 \
     --eval-steps 500 \
     --save-steps 500 \
     --logging-steps 50 \
     --wandb-disabled
 ```
 
-Expected ~3 hours for 3 full epochs on 300k examples. Watch the eval_loss column — if it plateaus or starts going up after step ~10k, kill the job (early stopping with patience=3 will auto-trigger anyway).
+Roughly 1-1.5 hours for one epoch on ~130k burst-level examples (~8.1k steps). Add `--no-gradient-checkpointing` if memory allows (~30% faster). In-training eval uses 2,000 val examples (`--max-val-examples`); `07_evaluate.py` uses more. If interrupted, re-run the same command: it resumes from the last checkpoint in `--out-dir` (needs torch ≥ 2.6; `--no-resume` starts over).
 
 If you want W&B logging instead of `--wandb-disabled`:
 ```bash
@@ -96,7 +95,7 @@ Expected ~30 min. Produces:
 - `eval/style_classifier.md` — only if `data/eval_negatives/*.txt` exists
 - `eval/memorization.md` — hard gate on the demo
 
-**Open `eval/memorization.md` first.** If it says `FAILED — do not deploy demo`, the demo won't launch (this is a safety gate). Inspect flagged examples — many will be short common Manglish phrases ("ariyilla", "ok da") that aren't real memorization. If real memorization, retrain with `--epochs 1` or `--lora-dropout 0.1`.
+**Open `eval/memorization.md` first.** If it says `FAILED — do not deploy demo`, the demo won't launch (this is a safety gate). The gate compares how often the model reproduces *training* targets against how often it "reproduces" *unseen val* targets (the baseline), on targets of 6+ words with greedy decoding. Only the excess counts. If it fails, retrain with `--lora-dropout 0.1` or fewer steps (`--epochs 0.5`).
 
 ## 7. Download the trained adapter back to your laptop
 
