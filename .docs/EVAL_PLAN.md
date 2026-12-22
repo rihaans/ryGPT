@@ -12,11 +12,11 @@ Detailed methodology for Phase 7. Each section: *what we measure, how, what coun
 - Run against:
   - Base model (untuned) — baseline number
   - Tuned model (LoRA merged or LoRA-on-base)
-- Break out: overall, by relationship (`gf` / `friend` / `group`), by `context_msg_count` bucket.
+- Break out: overall, by relationship (`best_friend` / `friend` / `group`), by `context_msg_count` bucket.
 
 **Pass:** Tuned ≥ 25% lower than base, no relationship slice worse than base.
 
-**Watch for:** if `group` perplexity is much worse than `gf`/`friend`, the group-chat threading issue is real and we may need to revisit Phase 3 context construction.
+**Watch for:** if `group` perplexity is much worse than `best_friend`/`friend`, the group-chat threading issue is real and we may need to revisit Phase 3 context construction.
 
 ## 2. Style classifier
 
@@ -45,7 +45,7 @@ Detailed methodology for Phase 7. Each section: *what we measure, how, what coun
 **What:** Qualitative review.
 
 **How:**
-- For each of `<gf>`, `<friend>`, `<group>` (and `<friend_1>` / `<friend_2>` if ADR-001 lands on (B)/(C)):
+- For each of `<best_friend>`, `<friend>`, `<group>` (and `<friend_1>` / `<friend_2>` if ADR-001 lands on (B)/(C)):
   - 10 fixed contexts drawn from val (same contexts across runs — set `eval/sample_prompts.json`)
   - Generate from base model and tuned model with same sampling params (temperature 0.8, top_p 0.95, max_new_tokens 80)
 - Write side-by-side to `eval/samples.md`.

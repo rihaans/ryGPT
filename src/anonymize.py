@@ -7,7 +7,7 @@ Name mapping format (data/anonymized/name_mapping.json — LOCAL ONLY):
     {
       "<self>": ["rihaan"],
       "<person_1>": ["Aaron"],
-      "<person_2>": ["fay", "Faiu"],     # multiple aliases (nicknames) ok
+      "<person_2>": ["alex", "Lexi"],     # multiple aliases (nicknames) ok
       ...
     }
 The mapping is persisted across runs. New speakers detected in subsequent

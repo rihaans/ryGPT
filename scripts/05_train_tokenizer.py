@@ -36,7 +36,7 @@ def _corpus_iter(train_examples: list[dict]) -> Iterator[str]:
 
 def _build_special_tokens(name_mapping_path: Path) -> list[str]:
     """All speaker tokens, relationship tokens, and scrub placeholders."""
-    specials = ["<self>", "<gf>", "<friend>", "<group>",
+    specials = ["<self>", "<best_friend>", "<friend>", "<group>",
                 "[media]", "[phone]", "[email]", "[upi]", "[number]", "[link]"]
     if name_mapping_path.exists():
         with name_mapping_path.open(encoding="utf-8") as f:

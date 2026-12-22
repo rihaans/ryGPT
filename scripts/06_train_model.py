@@ -176,7 +176,7 @@ def main(defaults: dict | None = None) -> None:
             )
 
     # ---- Tokenizer ----
-    # Project tokens (<self>, <person_N>, <gf>, [media]) are NOT added as special
+    # Project tokens (<self>, <person_N>, <best_friend>, [media]) are NOT added as special
     # tokens — new embedding rows stay random under LoRA (ADR-010).
     log(f"Loading tokenizer: {args.base_model}")
     tokenizer = AutoTokenizer.from_pretrained(args.base_model, use_fast=True)

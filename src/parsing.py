@@ -200,7 +200,7 @@ def parse_chat_zip(zip_path: Path) -> list[dict]:
 def chat_name_from_zip_filename(zip_path: Path) -> str:
     """Derive a slug for the chat from the export zip's filename.
 
-    `WhatsApp Chat - Fay.zip` → `fay`
+    `WhatsApp Chat - Alex.zip` → `alex`
     `WhatsApp Chat - Johan Deepak.zip` → `johan_deepak`
     `Some Other Name.zip` → `some_other_name`
     """

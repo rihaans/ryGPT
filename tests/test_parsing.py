@@ -268,7 +268,7 @@ def test_parse_chat_zip_raises_if_no_txt(tmp_path: Path):
 # ----- Filename → slug -----
 
 def test_chat_name_from_filename_strips_prefix_and_lowercases():
-    assert chat_name_from_zip_filename(Path("WhatsApp Chat - Fay.zip")) == "fay"
+    assert chat_name_from_zip_filename(Path("WhatsApp Chat - Alex.zip")) == "alex"
     assert chat_name_from_zip_filename(Path("WhatsApp Chat - Johan Deepak.zip")) == "johan_deepak"
     assert chat_name_from_zip_filename(Path("WhatsApp Chat - Musketeers.zip")) == "musketeers"
 

@@ -45,7 +45,7 @@ These steps don't need a GPU and are mandatory before the real training run:
    - School / workplace names
    - Account numbers / IDs the regex didn't catch
 
-   If you find any, add the name to `data/anonymized/name_mapping.json` as an alias under the appropriate token (e.g. `"<person_3>": ["fay", "Faiu", "<the missed nickname>"]`), then re-run Phases 2 → 3 → 4.
+   If you find any, add the name to `data/anonymized/name_mapping.json` as an alias under the appropriate token (e.g. `"<person_3>": ["alex", "Lexi", "<the missed nickname>"]`), then re-run Phases 2 → 3 → 4.
 
 2. **(Optional)** Drop scraped Manglish text into `data/eval_negatives/*.txt` (one snippet per line). Suggested sources: r/Kerala posts, public Manglish Telegram channels. Without this, the Phase 7 style classifier section just gets skipped (no error). With it, you get a real comparison of "does this sound like me vs. some other Manglish writer."
 

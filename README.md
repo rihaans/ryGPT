@@ -33,7 +33,7 @@ All numbers are on held-out validation chats the model never trained on.
 
 | | Base model | Fine-tuned | Change |
 |---|---:|---:|---:|
-| All chats | 2,103 | 27.9 | −98.7% |
+| All chats | 1,895 | 28.2 | −98.5% |
 | Group chat | 35,219 | 79.6 | −99.8% |
 
 The base model has almost never seen Manglish chat, so this gap mostly shows how bad it is at it. The group chat is the hardest part for both models.
@@ -44,10 +44,10 @@ A text classifier (TF-IDF + logistic regression) is trained to tell my messages 
 
 | Judged as "me" when compared against… | Fine-tuned | Base | My real replies |
 |---|---:|---:|---:|
-| The people I chat with | **88%** | 45% | 57% |
-| Public Manglish YouTube comments | **100%** | 69% | 96% |
+| The people I chat with | **88%** | 47% | 65% |
+| Public Manglish YouTube comments | **100%** | 51% | 100% |
 
-- The fine-tuned model scores *higher* than my own replies. It writes a concentrated, average version of my style: my most common fillers and spellings, every time. Real messages vary more.
+- Against the people I chat with, the fine-tuned model scores *higher* than my own replies. It writes a concentrated, average version of my style: my most common fillers and spellings, every time. Real messages vary more.
 - With only 51 replies, each number is roughly ±13 points.
 
 **3. Reply length**
@@ -55,8 +55,8 @@ A text classifier (TF-IDF + logistic regression) is trained to tell my messages 
 | | Median words per reply |
 |---|---:|
 | My real replies | 3 |
-| Fine-tuned | 3 |
-| Base model | 19 |
+| Fine-tuned | 4 |
+| Base model | 24 |
 
 **4. Memorization: does it repeat training messages word for word?**
 
@@ -94,10 +94,10 @@ pip install bitsandbytes
 ```bash
 python scripts/01_parse_whatsapp.py
 python scripts/02_anonymize.py --self-name "Your WhatsApp Name"
-python scripts/03_build_dataset.py
-python scripts/04_data_stats.py          # check eval/data_stats.md looks right
+python scripts/03_build_dataset.py --best-friend-chat "your best friend's chat name"
+python scripts/04_data_stats.py --best-friend-chat "your best friend's chat name"
 ```
-Each chat is tagged automatically: one other person makes it a `friend` chat, several make it a `group`.
+Each chat gets a tag: the one you name is `best_friend`, any other chat with one person is `friend`, and chats with several people are `group`. The chat name is the zip's filename without `WhatsApp Chat - `, in lowercase (`WhatsApp Chat - Alex.zip` → `alex`). `--best-friend-chat` is optional. Check `eval/data_stats.md` looks right.
 
 **4. Train**
 - **Free:** use the Kaggle notebook [kaggle/ryGPT_train_7b.ipynb](kaggle/ryGPT_train_7b.ipynb). The step-by-step guide is in [.docs/KAGGLE_DEPLOY.md](.docs/KAGGLE_DEPLOY.md).
@@ -117,7 +117,7 @@ Results are written to `eval/`.
 python scripts/chat.py --adapter-dir models/lora_adapter_7b --load-4bit --relationship friend
 ```
 You type as the other person and the model replies as you. In the chat:
-- `/rel group` switches to group-chat mode.
+- `/rel best_friend` or `/rel group` switches mode.
 - `/reset` starts a new conversation.
 - `/quit` exits.
 

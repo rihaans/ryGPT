@@ -41,7 +41,7 @@ def main() -> None:
     parser.add_argument("--anonymized-dir", type=Path, default=Path("data/anonymized"))
     parser.add_argument("--processed-dir", type=Path, default=Path("data/processed"))
     parser.add_argument("--out-dir", type=Path, default=Path("eval"))
-    parser.add_argument("--gf-chat", default="fay")
+    parser.add_argument("--best-friend-chat", default=None)
     parser.add_argument("--review-sample-size", type=int, default=20)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -69,7 +69,7 @@ def main() -> None:
     for p in chat_files:
         with p.open(encoding="utf-8") as f:
             msgs = json.load(f)
-        rel = detect_relationship(p.stem, msgs, gf_chat=args.gf_chat)
+        rel = detect_relationship(p.stem, msgs, best_friend_chat=args.best_friend_chat)
         n = len(msgs)
         n_self = sum(1 for m in msgs if m["speaker"] == "<self>")
         media = sum(1 for m in msgs if m["text"] == "[media]")

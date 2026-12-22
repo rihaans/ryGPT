@@ -14,7 +14,7 @@ Each phase reads one schema, writes the next. All JSON is UTF-8, indented 2 spac
   },
   {
     "timestamp": "2024-08-14T22:31:22",
-    "speaker": "Fay",
+    "speaker": "Alex",
     "text": "[media]"                      // canonical placeholder; never the literal "<Media omitted>"
   }
 ]
@@ -51,7 +51,7 @@ Same shape as Phase 1, with substitutions:
 ```json
 {
   "Rihaan": "<self>",
-  "Fay": "<person_1>",
+  "Alex": "<person_1>",
   "Aaron": "<person_2>",
   "Johan Deepak": "<person_3>"
 }
@@ -75,8 +75,8 @@ One JSON object per line:
 ```json
 {
   "session_id": "fay_2024-08-14_22",         // stable session identifier; train/val split is by this
-  "relationship": "gf",                       // one of: gf, friend, group
-  "relationship_token": "<gf>",               // exact token to prepend at training time
+  "relationship": "best_friend",              // one of: best_friend, friend, group
+  "relationship_token": "<best_friend>",               // exact token to prepend at training time
   "context": [
     {"speaker": "<person_1>", "text": "evide aano?"},
     {"speaker": "<self>",      "text": "veetil aanu"},

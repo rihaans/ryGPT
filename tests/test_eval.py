@@ -104,7 +104,7 @@ from src.eval import memorization_candidates, memorization_gate, normalize_targe
 
 
 def _ex(target: str) -> dict:
-    return {"target": target, "session_id": "s", "relationship": "gf"}
+    return {"target": target, "session_id": "s", "relationship": "best_friend"}
 
 
 def test_normalize_target_case_and_whitespace():

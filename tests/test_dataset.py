@@ -84,7 +84,7 @@ def test_segment_unsorted_input_gets_sorted():
 
 def test_session_id_uses_first_message_date_and_hour():
     session = [_msg("2024-08-14T22:31:07", "<self>", "x")]
-    assert make_session_id("fay", session) == "fay_2024-08-14_22"
+    assert make_session_id("alex", session) == "alex_2024-08-14_22"
 
 
 # ----- Turn grouping -----
@@ -114,11 +114,11 @@ def test_build_examples_from_session_basic():
         _msg("2024-01-01T10:03:00", "<self>", "soon"),
     ]
     examples = build_examples_from_session(
-        session, session_id="s1", relationship="gf", context_turns=8,
+        session, session_id="s1", relationship="best_friend", context_turns=8,
     )
     assert len(examples) == 2
     assert examples[0]["target"] == "at home"
-    assert examples[0]["relationship_token"] == "<gf>"
+    assert examples[0]["relationship_token"] == "<best_friend>"
     assert examples[0]["context_msg_count"] == 1
     assert examples[1]["target"] == "soon"
     assert examples[1]["context_msg_count"] == 3  # 3 prior messages incl. earlier <self>
@@ -133,7 +133,7 @@ def test_build_examples_merges_self_burst_into_one_target():
         _msg("2024-01-01T10:01:10", "<self>", "ippo varam"),
         _msg("2024-01-01T10:01:20", "<self>", "wait"),
     ]
-    examples = build_examples_from_session(session, "s1", "gf", 8)
+    examples = build_examples_from_session(session, "s1", "best_friend", 8)
     assert len(examples) == 1
     assert examples[0]["target"] == "veetil\nippo varam\nwait"
     assert examples[0]["target_msg_count"] == 3
@@ -149,7 +149,7 @@ def test_build_examples_never_has_self_as_last_context_turn():
         _msg("2024-01-01T10:03:00", "<person_1>", "d"),
         _msg("2024-01-01T10:04:00", "<self>", "e"),
     ]
-    examples = build_examples_from_session(session, "s1", "gf", 8)
+    examples = build_examples_from_session(session, "s1", "best_friend", 8)
     assert [e["target"] for e in examples] == ["b\nc", "e"]
     assert all(e["context"][-1]["speaker"] != "<self>" for e in examples)
 
@@ -160,7 +160,7 @@ def test_build_examples_drops_media_inside_burst():
         _msg("2024-01-01T10:01:00", "<self>", "[media]"),
         _msg("2024-01-01T10:01:30", "<self>", "ithu nokku"),
     ]
-    examples = build_examples_from_session(session, "s1", "gf", 8)
+    examples = build_examples_from_session(session, "s1", "best_friend", 8)
     assert [e["target"] for e in examples] == ["ithu nokku"]
     assert examples[0]["target_msg_count"] == 1
 
@@ -184,7 +184,7 @@ def test_build_examples_skips_media_only_burst():
         _msg("2024-01-01T10:02:00", "<person_1>", "nice"),
         _msg("2024-01-01T10:03:00", "<self>", "ty"),
     ]
-    examples = build_examples_from_session(session, "s1", "gf", 8)
+    examples = build_examples_from_session(session, "s1", "best_friend", 8)
     assert [e["target"] for e in examples] == ["ty"]
     # The media-only burst still appears as context for the later reply.
     assert {"speaker": "<self>", "text": "[media]"} in examples[0]["context"]
@@ -212,7 +212,7 @@ def test_build_examples_context_preserves_speaker():
         _msg("2024-01-01T10:02:00", "<person_1>", "c"),
         _msg("2024-01-01T10:03:00", "<self>", "d"),
     ]
-    examples = build_examples_from_session(session, "s1", "gf", 8)
+    examples = build_examples_from_session(session, "s1", "best_friend", 8)
     assert examples[-1]["context"] == [
         {"speaker": "<person_1>", "text": "a"},
         {"speaker": "<self>", "text": "b"},
@@ -222,14 +222,14 @@ def test_build_examples_context_preserves_speaker():
 
 # ----- Relationship detection -----
 
-def test_detect_relationship_gf():
+def test_detect_relationship_best_friend():
     msgs = [_msg("x", "<self>", "h"), _msg("x", "<person_1>", "h")]
-    assert detect_relationship("fay", msgs, gf_chat="fay") == "gf"
+    assert detect_relationship("alex", msgs, best_friend_chat="alex") == "best_friend"
 
 
 def test_detect_relationship_friend_when_one_other_speaker():
     msgs = [_msg("x", "<self>", "h"), _msg("x", "<person_2>", "h")]
-    assert detect_relationship("aaron", msgs, gf_chat="fay") == "friend"
+    assert detect_relationship("aaron", msgs, best_friend_chat="alex") == "friend"
 
 
 def test_detect_relationship_group_when_multiple_others():
@@ -238,7 +238,7 @@ def test_detect_relationship_group_when_multiple_others():
         _msg("x", "<person_2>", "h"),
         _msg("x", "<person_5>", "h"),
     ]
-    assert detect_relationship("musketeers", msgs, gf_chat="fay") == "group"
+    assert detect_relationship("musketeers", msgs, best_friend_chat="alex") == "group"
 
 
 # ----- End-to-end per chat -----
@@ -252,20 +252,20 @@ def test_build_examples_from_chat_segments_and_emits():
         _msg("2024-01-01T14:01:00", "<self>", "yes"),
     ]
     examples = build_examples_from_chat(
-        "fay", msgs, relationship="gf", gap_hours=2.0, context_turns=8,
+        "alex", msgs, relationship="best_friend", gap_hours=2.0, context_turns=8,
     )
     # Two sessions, each contributing one example.
     assert len(examples) == 2
     sids = {e["session_id"] for e in examples}
-    assert sids == {"fay_2024-01-01_10", "fay_2024-01-01_14"}
+    assert sids == {"alex_2024-01-01_10", "alex_2024-01-01_14"}
 
 
 # ----- Train/val split -----
 
 def test_split_is_session_disjoint():
     examples = [
-        {"session_id": f"s_{i}", "target": f"m{i}", "relationship": "gf",
-         "relationship_token": "<gf>", "context": [{"speaker": "x", "text": "x"}],
+        {"session_id": f"s_{i}", "target": f"m{i}", "relationship": "best_friend",
+         "relationship_token": "<best_friend>", "context": [{"speaker": "x", "text": "x"}],
          "context_msg_count": 1}
         for i in range(20)
     ]
@@ -278,11 +278,11 @@ def test_split_is_session_disjoint():
 
 def test_split_examples_in_same_session_stay_together():
     examples = (
-        [{"session_id": "s_a", "target": "x", "relationship": "gf",
-          "relationship_token": "<gf>", "context": [], "context_msg_count": 0}
+        [{"session_id": "s_a", "target": "x", "relationship": "best_friend",
+          "relationship_token": "<best_friend>", "context": [], "context_msg_count": 0}
          for _ in range(5)]
-        + [{"session_id": "s_b", "target": "y", "relationship": "gf",
-            "relationship_token": "<gf>", "context": [], "context_msg_count": 0}
+        + [{"session_id": "s_b", "target": "y", "relationship": "best_friend",
+            "relationship_token": "<best_friend>", "context": [], "context_msg_count": 0}
            for _ in range(5)]
     )
     train, val = split_train_val(examples, val_fraction=0.5, seed=0)
@@ -294,8 +294,8 @@ def test_split_examples_in_same_session_stay_together():
 
 def test_split_is_deterministic_with_seed():
     examples = [
-        {"session_id": f"s_{i}", "target": "x", "relationship": "gf",
-         "relationship_token": "<gf>", "context": [], "context_msg_count": 0}
+        {"session_id": f"s_{i}", "target": "x", "relationship": "best_friend",
+         "relationship_token": "<best_friend>", "context": [], "context_msg_count": 0}
         for i in range(50)
     ]
     train_a, val_a = split_train_val(examples, val_fraction=0.2, seed=42)
@@ -307,8 +307,8 @@ def test_split_is_deterministic_with_seed():
 def test_split_minimum_one_val_session():
     # 5 sessions × 1% fraction should still allocate at least 1 to val.
     examples = [
-        {"session_id": f"s_{i}", "target": "x", "relationship": "gf",
-         "relationship_token": "<gf>", "context": [], "context_msg_count": 0}
+        {"session_id": f"s_{i}", "target": "x", "relationship": "best_friend",
+         "relationship_token": "<best_friend>", "context": [], "context_msg_count": 0}
         for i in range(5)
     ]
     train, val = split_train_val(examples, val_fraction=0.01, seed=0)
@@ -320,8 +320,8 @@ def test_split_minimum_one_val_session():
 def test_jsonl_roundtrip(tmp_path: Path):
     path = tmp_path / "out.jsonl"
     examples = [
-        {"session_id": "s1", "target": "hi", "relationship": "gf",
-         "relationship_token": "<gf>", "context": [{"speaker": "<person_1>", "text": "yo"}],
+        {"session_id": "s1", "target": "hi", "relationship": "best_friend",
+         "relationship_token": "<best_friend>", "context": [{"speaker": "<person_1>", "text": "yo"}],
          "context_msg_count": 1},
         {"session_id": "s2", "target": "ok", "relationship": "friend",
          "relationship_token": "<friend>", "context": [{"speaker": "<person_2>", "text": "x"}],
@@ -332,7 +332,7 @@ def test_jsonl_roundtrip(tmp_path: Path):
     assert loaded == examples
 
 
-def _example(context, target, relationship="gf"):
+def _example(context, target, relationship="best_friend"):
     return {
         "session_id": "s1",
         "relationship": relationship,
@@ -348,7 +348,7 @@ def _example(context, target, relationship="gf"):
 def test_chat_messages_have_system_relationship_token():
     ex = _example([{"speaker": "<person_3>", "text": "hi"}], "ok")
     msgs = example_to_chat_messages(ex)
-    assert msgs[0] == {"role": "system", "content": "<gf>"}
+    assert msgs[0] == {"role": "system", "content": "<best_friend>"}
 
 
 def test_chat_messages_assign_assistant_to_self():
@@ -419,10 +419,10 @@ def test_prompt_messages_omits_final_assistant():
 
 def test_prompt_messages_do_not_need_a_target():
     """chat.py / 08_demo.py build prompts from live input, with no target yet."""
-    ex = {"relationship_token": "<gf>",
+    ex = {"relationship_token": "<best_friend>",
           "context": [{"speaker": "<person_3>", "text": "hi"}]}
     assert example_to_prompt_messages(ex) == [
-        {"role": "system", "content": "<gf>"},
+        {"role": "system", "content": "<best_friend>"},
         {"role": "user", "content": "<person_3>: hi"},
     ]
 
@@ -459,8 +459,8 @@ def test_chat_stop_token_ids_skips_im_end_when_unknown():
 
 def test_jsonl_handles_unicode(tmp_path: Path):
     path = tmp_path / "out.jsonl"
-    examples = [{"session_id": "s1", "target": "ariyilla 😀", "relationship": "gf",
-                 "relationship_token": "<gf>", "context": [], "context_msg_count": 0}]
+    examples = [{"session_id": "s1", "target": "ariyilla 😀", "relationship": "best_friend",
+                 "relationship_token": "<best_friend>", "context": [], "context_msg_count": 0}]
     write_jsonl(examples, path)
     text = path.read_text(encoding="utf-8")
     assert "ariyilla 😀" in text

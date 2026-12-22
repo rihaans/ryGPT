@@ -11,7 +11,7 @@ Pipeline:
    whose target is the whole burst (messages joined with "\n") and whose
    context is the previous K turns. `[media]` / empty messages are dropped from
    the target; a burst with nothing left is skipped.
-4. Tag each example with a relationship token (`<gf>` / `<friend>` / `<group>`,
+4. Tag each example with a relationship token (`<best_friend>` / `<friend>` / `<group>`,
    per ADR-001 option C: collapsed relationship token, per-person speaker IDs
    preserved inside the context).
 5. Split sessions 90/10 train/val (deterministic with `--seed`).
@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Iterable, Literal
 
-Relationship = Literal["gf", "friend", "group"]
+Relationship = Literal["best_friend", "friend", "group"]
 
 SELF_TOKEN = "<self>"
 
@@ -117,11 +117,11 @@ def build_examples_from_session(
 def detect_relationship(
     chat_name: str,
     messages: list[dict],
-    gf_chat: str,
+    best_friend_chat: str | None = None,
 ) -> Relationship:
-    """Heuristic: caller's gf_chat → 'gf'; >1 non-self speaker → 'group'; else 'friend'."""
-    if chat_name == gf_chat:
-        return "gf"
+    """Heuristic: caller's best_friend_chat → 'best_friend'; >1 non-self speaker → 'group'; else 'friend'."""
+    if best_friend_chat is not None and chat_name == best_friend_chat:
+        return "best_friend"
     non_self_speakers = {m["speaker"] for m in messages if m["speaker"] != SELF_TOKEN}
     if len(non_self_speakers) > 1:
         return "group"
@@ -188,14 +188,14 @@ def example_to_chat_messages(example: dict) -> list[dict]:
 
     Format:
         [
-          {"role": "system",    "content": "<gf>"},
+          {"role": "system",    "content": "<best_friend>"},
           {"role": "user",      "content": "<person_3>: evide aano"},
           {"role": "assistant", "content": "<self>: veetil aanu"},
           {"role": "user",      "content": "<person_3>: ennu varum"},
           {"role": "assistant", "content": "<self>: ariyilla, oru manikoor maybe"},  # target
         ]
 
-    - System turn carries the relationship token (`<gf>` / `<friend>` / `<group>`).
+    - System turn carries the relationship token (`<best_friend>` / `<friend>` / `<group>`).
     - Consecutive same-speaker messages are merged into one turn (joined with \\n).
     - Each non-system turn is prefixed with the speaker token so the model can
       disambiguate who's talking in group chats and self-vs-other in 1:1.

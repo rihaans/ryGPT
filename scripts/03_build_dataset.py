@@ -4,9 +4,9 @@ Reads:  data/anonymized/*.json
 Writes: data/processed/train.jsonl, data/processed/val.jsonl
 
 Relationship tagging:
-- --gf-chat <name>  (filename stem of the gf chat; default: 'fay')
+- --best-friend-chat <name>  (optional: filename stem of your best friend's chat → 'best_friend')
 - 1 non-self speaker → 'friend'; >1 → 'group'
-- Per ADR-001 option C: relationship token is collapsed (<gf> / <friend> / <group>);
+- Per ADR-001 option C: relationship token is collapsed (<best_friend> / <friend> / <group>);
   individual <person_N> speakers stay inside the context.
 - Per ADR-012: one example per <self> *burst* (consecutive messages), not per message.
 
@@ -31,8 +31,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--in-dir", type=Path, default=Path("data/anonymized"))
     parser.add_argument("--out-dir", type=Path, default=Path("data/processed"))
-    parser.add_argument("--gf-chat", default="fay",
-                        help="Chat stem treated as the gf chat (default: fay)")
+    parser.add_argument("--best-friend-chat", default=None,
+                        help="Chat name (zip filename stem, lowercased) to tag as "
+                             "'best_friend'. Optional; untagged 1:1 chats are 'friend'.")
     parser.add_argument("--session-gap-hours", type=float, default=2.0,
                         help="see ADR-002")
     parser.add_argument("--context-turns", type=int, default=8,
@@ -58,7 +59,7 @@ def main() -> None:
         with p.open(encoding="utf-8") as f:
             messages = json.load(f)
         chat_name = p.stem
-        relationship = detect_relationship(chat_name, messages, gf_chat=args.gf_chat)
+        relationship = detect_relationship(chat_name, messages, best_friend_chat=args.best_friend_chat)
         examples = build_examples_from_chat(
             chat_name=chat_name,
             messages=messages,

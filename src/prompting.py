@@ -3,7 +3,7 @@ perplexity, eval generation and the chat demo, so they can't drift apart.
 
 Layout (Qwen2.5 chat template shown; works with any template):
 
-    <|im_start|>system\\n<gf><|im_end|>\\n
+    <|im_start|>system\\n<best_friend><|im_end|>\\n
     <|im_start|>user\\n<person_3>: evide aano<|im_end|>\\n
     <|im_start|>assistant\\n<self>:            ← prompt ends here (never scored)
      veetil aanu\\nippo varam<|im_end|>         ← completion (scored)

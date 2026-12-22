@@ -151,7 +151,7 @@ def main() -> None:
     iface = gr.Interface(
         fn=respond,
         inputs=[
-            gr.Radio(["gf", "friend", "group"], value="gf", label="Relationship"),
+            gr.Radio(["best_friend", "friend", "group"], value="best_friend", label="Relationship"),
             gr.Textbox(value="<person_3>", label="Other speaker token "
                        "(e.g. <person_1> .. <person_5>; matters most for group)"),
             gr.Textbox(label="Incoming message (in Manglish)", lines=2),

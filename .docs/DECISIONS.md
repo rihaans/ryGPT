@@ -46,7 +46,7 @@ Lightweight ADR-style log. Each entry: *what was decided, why, what alternatives
 
 **Decided 2026-12-22: (C) with two negative classes, reported separately, each also length-controlled.**
 - **`youtube_manglish`** stands in for (A)/(B): 6,721 public Malayalam–English code-mixed YouTube comments (`community-datasets/offenseval_dravidian`, `malayalam`, CC-BY-4.0), Latin-script and Not_offensive only, deduplicated. It is public and reproducible (`scripts/fetch_eval_negatives.py`), unlike a Reddit/Telegram scrape, and its median of 7 words is closer to chat than r/Kerala posts. It is still comment register, not chat.
-- **`chat_partners`** is (D), which turned out to be possible: the context turns keep their `<person_N>` speakers, so every non-`<self>` message is "not me" in the same chats, register and topics. 6,721 unique messages sampled from train contexts (97% from the gf chat, matching the data). It stays local in gitignored `data/eval_negatives/`. This is the harder and more meaningful test: me versus the people I talk to.
+- **`chat_partners`** is (D), which turned out to be possible: the context turns keep their `<person_N>` speakers, so every non-`<self>` message is "not me" in the same chats, register and topics. 6,721 unique messages sampled from train contexts (97% from the best friend chat, matching the data). It stays local in gitignored `data/eval_negatives/`. This is the harder and more meaningful test: me versus the people I talk to.
 - Each table also scores the real held-out replies for the same contexts (the ceiling) and, when run without `--skip-base`, the base model's replies.
 
 ### ADR-004 — Base model (decide after Phase 5)
@@ -79,11 +79,11 @@ Lightweight ADR-style log. Each entry: *what was decided, why, what alternatives
 **Forces re-decision:** if 7B won't fit the T4 memory budget even at `--batch-size 1 --grad-accum 16`, fall back to 3B-Instruct (same script, `--base-model Qwen/Qwen2.5-3B-Instruct`). If eval_loss is still falling at the end of epoch 1, bump to 2.
 
 ### ADR-009 — Class imbalance across relationships (decided 2026-05-18)
-**Decision:** Train on the full dataset as-is. No downsampling, no stratification, no per-relationship loss weighting. Accept that ~97% of messages are from the Fay chat (`<gf>`).
+**Decision:** Train on the full dataset as-is. No downsampling, no stratification, no per-relationship loss weighting. Accept that ~97% of messages are from the Alex chat (`<best_friend>`).
 
-**Why:** The user's intended primary use of the model is gf-style generation. Equalizing relationships would dilute the target style. Per-relationship eval numbers will show `<gf>` strongest; that's intentional bias, not a failure.
+**Why:** The user's intended primary use of the model is best-friend-style generation. Equalizing relationships would dilute the target style. Per-relationship eval numbers will show `<best_friend>` strongest; that's intentional bias, not a failure.
 
-**Forces re-decision:** if Phase 7 shows `<friend>` / `<group>` perplexity is *worse than the untuned base* (i.e. negative transfer from gf-dominant data), revisit.
+**Forces re-decision:** if Phase 7 shows `<friend>` / `<group>` perplexity is *worse than the untuned base* (i.e. negative transfer from best-friend-dominant data), revisit.
 
 ### ADR-005 — Custom tokenizer extension threshold
 **Decision:** Extend base vocab only if custom BPE compresses Manglish ≥ 1.5× better than base tokenizer.
@@ -94,7 +94,7 @@ Lightweight ADR-style log. Each entry: *what was decided, why, what alternatives
 
 **Outcome (2026-05-19):** Custom BPE measured **1.41×** on targets, **1.28×** on full sequences. Below threshold → **skipped**. Base Qwen2.5 tokenizer used as-is.
 
-### ADR-010 — Don't add `<self>` / `<gf>` / `<person_N>` / `[media]` etc. as atomic tokens
+### ADR-010 — Don't add `<self>` / `<best_friend>` / `<person_N>` / `[media]` etc. as atomic tokens
 **Decision:** Let the base Qwen2.5 tokenizer fragment our project tokens naturally (`<self>` → 3 subword pieces, `<person_N>` → 5). Do NOT call `tokenizer.add_special_tokens` or `model.resize_token_embeddings` anywhere in the pipeline.
 
 **Why:** First smoke run (1000 examples, 1 epoch) produced **Thai script** at every speaker prefix. Root cause: adding 15 new tokens inserted random rows into the embedding + lm_head matrices. The LoRA config only trains attention/MLP — it does NOT train the embedding or lm_head. So the new rows stayed randomly initialized and the model emitted random nearby tokens at those positions.

@@ -74,7 +74,7 @@ def tok() -> FakeChatTokenizer:
     return FakeChatTokenizer()
 
 
-def _example(context: list[tuple[str, str]], target: str, relationship: str = "gf") -> dict:
+def _example(context: list[tuple[str, str]], target: str, relationship: str = "best_friend") -> dict:
     return {
         "session_id": "s1",
         "relationship": relationship,
@@ -107,12 +107,12 @@ def test_prompt_ends_with_generation_prompt_and_self_prefix(tok):
     prompt = build_prompt_text(tok, ex)
     assert prompt.endswith("<|im_start|>assistant\n" + SELF_PREFIX)
     assert "<person_3>: evide aano" in prompt
-    assert prompt.startswith("<|im_start|>system\n<gf><|im_end|>")
+    assert prompt.startswith("<|im_start|>system\n<best_friend><|im_end|>")
 
 
 def test_prompt_builds_without_target(tok):
     """Live chat input has no target yet."""
-    ex = {"relationship_token": "<gf>", "context": [{"speaker": "<person_3>", "text": "hi"}]}
+    ex = {"relationship_token": "<best_friend>", "context": [{"speaker": "<person_3>", "text": "hi"}]}
     assert build_prompt_text(tok, ex).endswith("<|im_start|>assistant\n" + SELF_PREFIX)
 
 

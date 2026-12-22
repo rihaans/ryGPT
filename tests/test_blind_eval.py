@@ -14,7 +14,7 @@ from src.blind_eval import (
 
 def _records(per_rel: int = 4) -> list[dict]:
     recs = []
-    for rel in ("friend", "gf", "group"):
+    for rel in ("friend", "best_friend", "group"):
         for i in range(1, per_rel + 1):
             recs.append({
                 "id": f"{rel}/{i}",
@@ -45,9 +45,9 @@ def _fill(sheet: str, fills: dict[int, tuple[str, str, str]]) -> str:
 def test_select_items_balances_relationships_and_hides_slot():
     items = select_items(_records(per_rel=5), per_relationship=3, seed=1)
     assert len(items) == 9
-    assert sorted({it["relationship"] for it in items}) == ["friend", "gf", "group"]
+    assert sorted({it["relationship"] for it in items}) == ["best_friend", "friend", "group"]
     assert all(sum(it["relationship"] == r for it in items) == 3
-               for r in ("friend", "gf", "group"))
+               for r in ("friend", "best_friend", "group"))
     for it in items:
         model, real = it[it["model_slot"]], it["B" if it["model_slot"] == "A" else "A"]
         assert model.startswith("MODEL") and real.startswith("REAL")
@@ -101,7 +101,7 @@ def test_score_maps_slots_back_to_model_and_real():
     assert overall["model"]["n"] == 6 and overall["model"]["no"] == 1.0
     assert overall["real"]["yes"] == 1.0
     assert overall["spot_accuracy"] == 1.0
-    assert result["groups"]["gf"]["model"]["n"] == 2
+    assert result["groups"]["best_friend"]["model"]["n"] == 2
     assert result["unanswered"] == 0
 
 

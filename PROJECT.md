@@ -5,7 +5,7 @@ Fine-tune a small open-source language model on my WhatsApp chat history to gene
 
 ## Data sources
 - 4 WhatsApp chat exports (zip files) in `data/raw/`:
-  - 1 chat with girlfriend
+  - 1 chat with best friend
   - 2 chats with individual friends
   - 1 group chat
 - Each export contains a `_chat.txt` and possibly media files (which we discard).
@@ -36,8 +36,8 @@ Fine-tune a small open-source language model on my WhatsApp chat history to gene
 - For each of my outgoing messages, construct a training example:
   - Context: previous N messages (configurable, default 8), each tagged with speaker role
   - Target: my message
-  - Metadata: relationship type (`gf` / `friend` / `group`)
-- Prepend a relationship token at the start of context: `<gf>`, `<friend_1>`, `<friend_2>`, `<group>`.
+  - Metadata: relationship type (`best_friend` / `friend` / `group`)
+- Prepend a relationship token at the start of context: `<best_friend>`, `<friend_1>`, `<friend_2>`, `<group>`.
 - Skip examples where target is `[media]` or empty.
 - Output as JSONL in `data/processed/train.jsonl` and `data/processed/val.jsonl` (90/10 split, split by *session* not by message to avoid leakage).
 

@@ -7,7 +7,7 @@ Run:    python scripts/02_anonymize.py
 
 On first run, the name mapping is generated automatically from speaker fields.
 The mapping is preserved across re-runs — edit `data/anonymized/name_mapping.json`
-to add nickname aliases (e.g. ["fay", "Faiu"] all mapped to <person_N>) and re-run.
+to add nickname aliases (e.g. ["alex", "Lexi"] all mapped to <person_N>) and re-run.
 """
 import _bootstrap  # noqa: F401
 

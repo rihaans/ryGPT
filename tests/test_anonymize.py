@@ -96,11 +96,11 @@ def test_self_mapping_always_present():
 
 def test_speakers_assigned_alphabetically():
     mapping = build_mapping_from_speakers(
-        ["fay", "Aaron", "Johan Deepak"], self_name="rihaan"
+        ["alex", "Aaron", "Johan Deepak"], self_name="rihaan"
     )
-    # Case-insensitive sort: Aaron, fay, Johan Deepak
+    # Case-insensitive sort: Aaron, alex, Johan Deepak
     assert mapping["<person_1>"] == ["Aaron"]
-    assert mapping["<person_2>"] == ["fay"]
+    assert mapping["<person_2>"] == ["alex"]
     assert mapping["<person_3>"] == ["Johan Deepak"]
 
 
@@ -114,30 +114,30 @@ def test_self_name_excluded_from_person_tokens():
 def test_existing_mapping_preserved():
     existing = {"<self>": ["rihaan"], "<person_1>": ["Aaron"]}
     mapping = build_mapping_from_speakers(
-        ["Aaron", "fay"], self_name="rihaan", existing=existing
+        ["Aaron", "alex"], self_name="rihaan", existing=existing
     )
-    # Aaron stays at person_1, fay is added as person_2.
+    # Aaron stays at person_1, alex is added as person_2.
     assert mapping["<person_1>"] == ["Aaron"]
-    assert mapping["<person_2>"] == ["fay"]
+    assert mapping["<person_2>"] == ["alex"]
 
 
 def test_existing_aliases_match_case_insensitively():
     existing = {"<person_1>": ["Aaron"]}
     mapping = build_mapping_from_speakers(
-        ["AARON", "fay"], self_name="rihaan", existing=existing
+        ["AARON", "alex"], self_name="rihaan", existing=existing
     )
     # AARON shouldn't get a new token.
     assert mapping["<person_1>"] == ["Aaron"]
-    assert mapping["<person_2>"] == ["fay"]
+    assert mapping["<person_2>"] == ["alex"]
 
 
 def test_mapping_indices_continue_past_existing_max():
     existing = {"<self>": ["rihaan"], "<person_5>": ["Aaron"]}
     mapping = build_mapping_from_speakers(
-        ["Aaron", "fay"], self_name="rihaan", existing=existing
+        ["Aaron", "alex"], self_name="rihaan", existing=existing
     )
     # New tokens start at 6, not 1.
-    assert mapping["<person_6>"] == ["fay"]
+    assert mapping["<person_6>"] == ["alex"]
 
 
 # ----- Name replacement in text -----
@@ -147,22 +147,22 @@ def _regex_for(mapping: dict[str, list[str]]):
 
 
 def test_replace_single_name():
-    mapping = {"<person_1>": ["Fay"]}
+    mapping = {"<person_1>": ["Alex"]}
     regex, lookup = _regex_for(mapping)
-    assert replace_names("hey Fay", regex, lookup) == "hey <person_1>"
+    assert replace_names("hey Alex", regex, lookup) == "hey <person_1>"
 
 
 def test_replace_case_insensitive():
-    mapping = {"<person_1>": ["Fay"]}
+    mapping = {"<person_1>": ["Alex"]}
     regex, lookup = _regex_for(mapping)
-    assert replace_names("hey FAY and fay and Fay", regex, lookup) == "hey <person_1> and <person_1> and <person_1>"
+    assert replace_names("hey ALEX and alex and Alex", regex, lookup) == "hey <person_1> and <person_1> and <person_1>"
 
 
 def test_replace_word_boundary_substring_safe():
-    """Faye should NOT be replaced when matching Fay."""
-    mapping = {"<person_1>": ["Fay"]}
+    """Alexa should NOT be replaced when matching Alex."""
+    mapping = {"<person_1>": ["Alex"]}
     regex, lookup = _regex_for(mapping)
-    assert replace_names("Faye walked by", regex, lookup) == "Faye walked by"
+    assert replace_names("Alexa walked by", regex, lookup) == "Alexa walked by"
 
 
 def test_replace_multi_word_name():
@@ -180,29 +180,29 @@ def test_longer_alias_wins_over_shorter():
 
 def test_aliases_for_same_token_both_replaced():
     """Nicknames mapped to the same token both resolve to that token."""
-    mapping = {"<person_1>": ["Fay", "Faiu"]}
+    mapping = {"<person_1>": ["Alex", "Lexi"]}
     regex, lookup = _regex_for(mapping)
-    assert replace_names("Fay said, Faiu agreed", regex, lookup) == "<person_1> said, <person_1> agreed"
+    assert replace_names("Alex said, Lexi agreed", regex, lookup) == "<person_1> said, <person_1> agreed"
 
 
 def test_possessive_apostrophe_preserved():
-    mapping = {"<person_1>": ["Fay"]}
+    mapping = {"<person_1>": ["Alex"]}
     regex, lookup = _regex_for(mapping)
-    assert replace_names("Fay's bag", regex, lookup) == "<person_1>'s bag"
+    assert replace_names("Alex's bag", regex, lookup) == "<person_1>'s bag"
 
 
 def test_empty_mapping_no_change():
     regex, lookup = _regex_for({})
-    assert replace_names("Fay and Aaron", regex, lookup) == "Fay and Aaron"
+    assert replace_names("Alex and Aaron", regex, lookup) == "Alex and Aaron"
 
 
 # ----- Full message anonymization -----
 
 def test_anonymize_speaker_field():
-    mapping = {"<self>": ["rihaan"], "<person_1>": ["fay"]}
+    mapping = {"<self>": ["rihaan"], "<person_1>": ["alex"]}
     msgs = [
         {"timestamp": "2024-01-01T00:00:00", "speaker": "rihaan", "text": "hi"},
-        {"timestamp": "2024-01-01T00:00:10", "speaker": "fay", "text": "hello"},
+        {"timestamp": "2024-01-01T00:00:10", "speaker": "alex", "text": "hello"},
     ]
     out = anonymize_messages(msgs, mapping)
     assert out[0]["speaker"] == "<self>"
@@ -210,12 +210,12 @@ def test_anonymize_speaker_field():
 
 
 def test_anonymize_text_names_and_pii_combined():
-    mapping = {"<self>": ["rihaan"], "<person_1>": ["Fay"]}
+    mapping = {"<self>": ["rihaan"], "<person_1>": ["Alex"]}
     msgs = [
         {
             "timestamp": "2024-01-01T00:00:00",
             "speaker": "rihaan",
-            "text": "hey Fay, call me at 9876543210 or email me at foo@bar.com",
+            "text": "hey Alex, call me at 9876543210 or email me at foo@bar.com",
         }
     ]
     out = anonymize_messages(msgs, mapping)
@@ -240,7 +240,7 @@ def test_media_placeholder_passes_through():
 
 def test_mapping_save_load_roundtrip(tmp_path: Path):
     path = tmp_path / "name_mapping.json"
-    mapping = {"<self>": ["rihaan"], "<person_1>": ["Fay", "Faiu"]}
+    mapping = {"<self>": ["rihaan"], "<person_1>": ["Alex", "Lexi"]}
     save_mapping(mapping, path)
     loaded = load_mapping(path)
     assert loaded == mapping

@@ -10,7 +10,7 @@ Run:
 Commands during the chat:
     /reset      clear conversation history (keep model loaded)
     /history    show current conversation
-    /rel <x>    switch relationship (gf / friend / group)
+    /rel <x>    switch relationship (best_friend / friend / group)
     /speaker <x> switch the other speaker label
     /quit       exit
 """
@@ -27,7 +27,7 @@ def main() -> None:
     p.add_argument("--adapter-dir", type=Path, default=Path("models/lora_adapter_smoke"))
     p.add_argument("--base-model", type=str, default=None,
                    help="Override; defaults to value from training_config.json")
-    p.add_argument("--relationship", choices=["gf", "friend", "group"], default="gf")
+    p.add_argument("--relationship", choices=["best_friend", "friend", "group"], default="best_friend")
     p.add_argument("--other-speaker", default="<person_3>",
                    help="Token for the other person you're chatting as (e.g. <person_3>)")
     p.add_argument("--max-new-tokens", type=int, default=60,
@@ -117,7 +117,7 @@ def main() -> None:
     print(f"  ryGPT chat — relationship: {args.relationship}, "
           f"other: {args.other_speaker}")
     print(f"  Type /quit to exit, /reset to clear history, /history to view,")
-    print(f"  /rel <gf|friend|group>, /speaker <token>")
+    print(f"  /rel <best_friend|friend|group>, /speaker <token>")
     print("=" * 60)
 
     from src.dataset import group_turns
@@ -187,11 +187,11 @@ def main() -> None:
             continue
         if user_in.startswith("/rel "):
             new = user_in.split()[1].strip().lower()
-            if new in ("gf", "friend", "group"):
+            if new in ("best_friend", "friend", "group"):
                 args.relationship = new
                 print(f"(relationship -> {new})")
             else:
-                print("(must be gf / friend / group)")
+                print("(must be best_friend / friend / group)")
             continue
         if user_in.startswith("/speaker "):
             args.other_speaker = user_in.split(maxsplit=1)[1].strip()
