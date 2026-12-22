@@ -25,8 +25,8 @@ Detailed methodology for Phase 7. Each section: *what we measure, how, what coun
 **Setup:**
 - Positive class: my real messages (`<self>` rows from the anonymized data, holdout split from training data).
 - Negative class: **multiple** sources, report each separately (see ADR-003):
-  - `(A)` r/Kerala posts in Manglish
-  - `(B)` Public Telegram channel messages in Manglish
+  - `youtube_manglish`: public Manglish YouTube comments (stands in for r/Kerala / Telegram; `scripts/fetch_eval_negatives.py`)
+  - `chat_partners`: the other people's messages from my own chats (same register; local only)
 - Length-controlled variant: truncate every example to first 8 tokens before classifying, neutralizes the "Reddit is long, chat is short" confound.
 
 **Classifier:** Logistic regression on TF-IDF (char 2-5 grams). Simple, transparent, fast. If accuracy on the held-out positive/negative split is <70%, the classifier itself is the bottleneck — bump to a small fine-tuned BERT (e.g. `xlm-roberta-base`).
@@ -52,6 +52,8 @@ Detailed methodology for Phase 7. Each section: *what we measure, how, what coun
 - Manual annotation by user: for each, mark `sounds_like_me: yes/no/maybe`, optional note on why.
 
 **Pass:** ≥ 60% `yes` on the 30 annotated samples.
+
+**Blind variant of §3 (`scripts/09_blind_eval.py`):** for 30 of the §3 contexts the annotator sees the real reply and the tuned reply as A/B in random order, marks each `sounds like me`, and guesses which is real. Reports the model's rate, the real replies' rate (ceiling) and spotting accuracy (50% = indistinguishable).
 
 **Pre-commit check:** before committing `eval/samples.md`, manually scan for any leaked PII the regex missed.
 
@@ -83,8 +85,8 @@ For the portfolio README, the headline table is:
 | Val perplexity (`<gf>`)      |            |             |          |
 | Val perplexity (`<friend>`)  |            |             |          |
 | Val perplexity (`<group>`)   |            |             |          |
-| Style classifier "me" rate (vs r/Kerala) |  |       |          |
-| Style classifier "me" rate (vs Telegram) |  |       |          |
+| Style classifier "me" rate (vs YouTube Manglish) |  |       |          |
+| Style classifier "me" rate (vs chat partners) |  |       |          |
 | Style classifier "me" rate (length-controlled) |  |  |          |
 | Manual "sounds like me" rate (n=30) |    |             |          |
 

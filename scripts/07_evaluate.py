@@ -11,8 +11,9 @@ Reads:
 Writes:
   eval/perplexity.md
   eval/samples.md
+  eval/samples.json          (same samples, machine-readable; feeds 09_blind_eval.py)
   eval/style_classifier.md   (only if negative-class data is present)
-  eval/memorization.md
+  eval/memorization.md       (unless --skip-memorization)
 
 Run:
     python scripts/07_evaluate.py
@@ -65,6 +66,10 @@ def main() -> None:
     parser.add_argument("--skip-base", action="store_true",
                         help="Skip the untuned-base perplexity/generation comparison "
                              "(roughly halves eval time).")
+    parser.add_argument("--skip-memorization", action="store_true",
+                        help="Skip the memorization audit (e.g. re-running other evals "
+                             "for an adapter whose audit already passed). Leaves any "
+                             "existing memorization.md untouched.")
     args = parser.parse_args()
     # Windows consoles default to cp1252 and crash on "≥", "—", emoji in samples.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -224,6 +229,9 @@ def main() -> None:
         chosen = rng.sample(rel_pool, n)
         chosen_examples.extend((rel, ex) for ex in chosen)
 
+    # One record per context; reused by the style classifier and written to
+    # samples.json for scripts/09_blind_eval.py.
+    sample_records: list[dict] = []
     for rel in relationships:
         samples_md.append(f"## {rel}")
         samples_md.append("")
@@ -262,8 +270,20 @@ def main() -> None:
             samples_md.append("")
             samples_md.append("`me: ` (yes/no/maybe — fill in manually)")
             samples_md.append("")
+            sample_records.append({
+                "id": f"{rel}/{i}",
+                "relationship": rel,
+                "relationship_token": ex.get("relationship_token", f"<{rel}>"),
+                "context": ex["context"],
+                "target": ex["target"],
+                "tuned": tuned_gen,
+                "base": base_gen,
+            })
     (args.out_dir / "samples.md").write_text("\n".join(samples_md), encoding="utf-8")
-    print("  -> eval/samples.md")
+    (args.out_dir / "samples.json").write_text(
+        json.dumps(sample_records, ensure_ascii=False, indent=1), encoding="utf-8",
+    )
+    print("  -> eval/samples.md, eval/samples.json")
 
     # ---- 3. Style classifier (only if negative-class data is available) ----
     classifier_md = ["# Phase 7 — Style classifier", "",
@@ -285,48 +305,55 @@ def main() -> None:
         rng.shuffle(positive_texts)
         positive_texts = positive_texts[:5000]
 
-        # Generate tuned outputs to score.
-        gen_pool = [e for _, e in chosen_examples]
-        tuned_generations = [
-            generate_response(
-                tuned, tokenizer, ex,
-                max_new_tokens=args.gen_max_new_tokens,
-                temperature=args.gen_temperature,
-                top_p=args.gen_top_p,
-                repetition_penalty=args.gen_repetition_penalty,
-                seed=args.seed + i,
-            )
-            for i, ex in enumerate(gen_pool, 1)
-        ]
+        # Texts to score, all for the same fixed val contexts as samples.md:
+        # the real held-out reply (the ceiling), the tuned model, and the base.
+        scored = {"real reply (ceiling)": [r["target"] for r in sample_records],
+                  "tuned": [r["tuned"] for r in sample_records]}
+        if run_base:
+            scored["base"] = [r["base"] for r in sample_records]
 
-        classifier_md.append("| negative class | holdout accuracy | tuned 'me' rate "
-                              "| tuned 'me' rate (length-controlled, 8 tokens) |")
-        classifier_md.append("|----------------|-----------------:|"
-                              "----------------:|---------------------------:|")
+        pos_lc = [truncate_to_tokens(t, 8) for t in positive_texts]
+        n_gen = len(sample_records)
+        classifier_md.append(
+            f"_Positive class: {len(positive_texts):,} of my train replies. Scored: "
+            f"{n_gen} val contexts — the real reply, the tuned generation"
+            f"{', the base generation' if run_base else ''}. "
+            f"'me' rate = share the classifier labels as mine._"
+        )
+        classifier_md.append("")
         for nf in neg_files:
             with nf.open(encoding="utf-8") as f:
                 neg_texts = [line.strip() for line in f if line.strip()]
+            classifier_md.append(f"### Negative class: `{nf.stem}` ({len(neg_texts):,} texts)")
+            classifier_md.append("")
             if len(neg_texts) < 50:
-                classifier_md.append(
-                    f"| {nf.stem} | _too few samples ({len(neg_texts)})_ | — | — |"
-                )
+                classifier_md += ["_Too few samples — skipped._", ""]
                 continue
             clf, vec, acc = train_style_classifier(positive_texts, neg_texts)
-            me_rate = classify_as_me(clf, vec, tuned_generations)
-            # Length-controlled: truncate everything to 8 tokens and retrain.
-            pos_lc = [truncate_to_tokens(t, 8) for t in positive_texts]
-            neg_lc = [truncate_to_tokens(t, 8) for t in neg_texts]
-            clf_lc, vec_lc, _ = train_style_classifier(pos_lc, neg_lc)
-            me_rate_lc = classify_as_me(
-                clf_lc, vec_lc, [truncate_to_tokens(g, 8) for g in tuned_generations],
+            # Length-controlled: truncate everything to 8 tokens and retrain, so
+            # the classifier can't win on length alone.
+            clf_lc, vec_lc, acc_lc = train_style_classifier(
+                pos_lc, [truncate_to_tokens(t, 8) for t in neg_texts],
             )
-            classifier_md.append(
-                f"| {nf.stem} | {acc:.2%} | {me_rate:.2%} | {me_rate_lc:.2%} |"
-            )
-        classifier_md.append("")
+            classifier_md += [
+                "| scored | 'me' rate | 'me' rate (length-controlled, 8 tokens) |",
+                "|--------|----------:|---------------------------------------:|",
+            ]
+            for name, texts in scored.items():
+                me = classify_as_me(clf, vec, texts)
+                me_lc = classify_as_me(
+                    clf_lc, vec_lc, [truncate_to_tokens(t, 8) for t in texts],
+                )
+                classifier_md.append(f"| {name} | {me:.1%} | {me_lc:.1%} |")
+            classifier_md += [
+                "",
+                f"_Classifier holdout accuracy: {acc:.1%} "
+                f"(length-controlled: {acc_lc:.1%})._",
+                "",
+            ]
         classifier_md.append(
-            "_Pass criterion (EVAL_PLAN.md): ≥ 70% positive rate against the "
-            "length-controlled negative class._"
+            "_Pass criterion (EVAL_PLAN.md): tuned ≥ 70% 'me' rate against the "
+            "length-controlled negative class. The real-reply row is the ceiling._"
         )
     (args.out_dir / "style_classifier.md").write_text(
         "\n".join(classifier_md), encoding="utf-8",
@@ -334,6 +361,10 @@ def main() -> None:
     print("  -> eval/style_classifier.md")
 
     # ---- 4. Memorization audit ----
+    if args.skip_memorization:
+        print("\nMemorization audit skipped (--skip-memorization).")
+        print("\nDone. Review eval/*.md before launching Phase 8 (demo).")
+        return
     # Greedy decoding (the model's single most likely reply) on long, unique
     # train targets, and the same on unseen val targets as a baseline. Only the
     # excess of train over val counts as memorization (ADR-006).

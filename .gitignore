@@ -4,6 +4,8 @@ data/parsed/
 data/anonymized/
 data/processed/
 data/**/name_mapping.json
+# Third-party eval corpora — regenerate with scripts/fetch_eval_negatives.py
+data/eval_negatives/
 models/
 *.zip
 *.tar.gz

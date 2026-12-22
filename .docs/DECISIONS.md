@@ -44,6 +44,11 @@ Lightweight ADR-style log. Each entry: *what was decided, why, what alternatives
 
 **Forces re-decision:** if accuracy varies wildly across (A) and (B), domain confound is real and the eval needs to be reported with that caveat.
 
+**Decided 2026-12-22: (C) with two negative classes, reported separately, each also length-controlled.**
+- **`youtube_manglish`** stands in for (A)/(B): 6,721 public Malayalam–English code-mixed YouTube comments (`community-datasets/offenseval_dravidian`, `malayalam`, CC-BY-4.0), Latin-script and Not_offensive only, deduplicated. It is public and reproducible (`scripts/fetch_eval_negatives.py`), unlike a Reddit/Telegram scrape, and its median of 7 words is closer to chat than r/Kerala posts. It is still comment register, not chat.
+- **`chat_partners`** is (D), which turned out to be possible: the context turns keep their `<person_N>` speakers, so every non-`<self>` message is "not me" in the same chats, register and topics. 6,721 unique messages sampled from train contexts (97% from the gf chat, matching the data). It stays local in gitignored `data/eval_negatives/`. This is the harder and more meaningful test: me versus the people I talk to.
+- Each table also scores the real held-out replies for the same contexts (the ceiling) and, when run without `--skip-base`, the base model's replies.
+
 ### ADR-004 — Base model (decide after Phase 5)
 **Question:** Qwen2.5-1.5B vs Llama-3.2-1B.
 
