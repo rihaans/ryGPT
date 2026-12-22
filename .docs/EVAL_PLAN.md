@@ -53,6 +53,8 @@ Detailed methodology for Phase 7. Each section: *what we measure, how, what coun
 
 **Pass:** ≥ 60% `yes` on the 30 annotated samples.
 
+**Status (v2, 7B):** not run. The manual annotation, including the blind variant below, was skipped, so no "sounds like me" rate is reported. The classifier (§2) is the style metric of record. The tooling is kept in case it's run later.
+
 **Blind variant of §3 (`scripts/09_blind_eval.py`):** for 30 of the §3 contexts the annotator sees the real reply and the tuned reply as A/B in random order, marks each `sounds like me`, and guesses which is real. Reports the model's rate, the real replies' rate (ceiling) and spotting accuracy (50% = indistinguishable).
 
 **Pre-commit check:** before committing `eval/samples.md`, manually scan for any leaked PII the regex missed.
@@ -77,20 +79,14 @@ Detailed methodology for Phase 7. Each section: *what we measure, how, what coun
 
 ## 5. Baseline comparison (writeup table)
 
-For the portfolio README, the headline table is:
+The README reports what was actually run:
 
-| Metric                       | Base model | Tuned model | Δ        |
-|------------------------------|-----------:|------------:|---------:|
-| Val perplexity (overall)     |            |             |          |
-| Val perplexity (`<gf>`)      |            |             |          |
-| Val perplexity (`<friend>`)  |            |             |          |
-| Val perplexity (`<group>`)   |            |             |          |
-| Style classifier "me" rate (vs YouTube Manglish) |  |       |          |
-| Style classifier "me" rate (vs chat partners) |  |       |          |
-| Style classifier "me" rate (length-controlled) |  |  |          |
-| Manual "sounds like me" rate (n=30) |    |             |          |
+- Perplexity, base vs tuned: overall and the group chat.
+- Style classifier "me" rate, length-controlled, against both negative classes, for the tuned model, the base model and the real held-out replies (the ceiling).
+- Median reply length: real, tuned and base.
+- Memorization: flag rates on train and val, and the gate result.
 
-Plus a memorization-rate line below the table (no Δ — only the tuned model can memorize).
+The manual "sounds like me" rate is not reported (see §3).
 
 ## 6. What we are NOT measuring (and why)
 

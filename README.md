@@ -1,47 +1,136 @@
-# ryGPT — Manglish personal LM
+# ryGPT
 
-A small fine-tuned language model that writes Manglish (Malayalam in Latin script) in my personal style, conditioned on who I'm talking to.
+A language model that texts like me. It is Qwen2.5-7B, fine-tuned on my WhatsApp chats so it replies in **Manglish** (Malayalam typed in English letters), in my style: short messages, often sent several in a row.
 
-> Portfolio / personal project. Trained on private WhatsApp chats. No public model release.
+> Personal project. It was trained on private chats, so the data and the model are not published.
 
-## Status
-Data pipeline (Phases 1-5) complete locally. Dataset rebuilt at burst level (ADR-012) and training/eval formatting fixed (ADR-013); local smoke run on the new pipeline succeeded. Ready for the full training run — see [.docs/TRAINING_OPTIONS.md](.docs/TRAINING_OPTIONS.md) to pick between **free Kaggle** and **paid RunPod (~$3)**.
-
-## Quick links
-- **[PROJECT.md](PROJECT.md)** — phase-by-phase spec (source of truth for ordering and STOP points)
-- **[.docs/PRD.md](.docs/PRD.md)** — what we're building and why
-- **[.docs/ARCHITECTURE.md](.docs/ARCHITECTURE.md)** — system shape
-- **[.docs/DATA_SCHEMA.md](.docs/DATA_SCHEMA.md)** — JSON schemas at every phase boundary
-- **[.docs/EVAL_PLAN.md](.docs/EVAL_PLAN.md)** — Phase 7 methodology
-- **[.docs/DECISIONS.md](.docs/DECISIONS.md)** — ADR log
-
-## Running the pipeline
-Each phase is one script. Run in order:
-```bash
-python scripts/01_parse_whatsapp.py
-python scripts/02_anonymize.py
-python scripts/03_build_dataset.py
-python scripts/04_data_stats.py          # STOP — review eval/data_stats.md
-python scripts/05_train_tokenizer.py     # STOP — review eval/tokenizer_compression.md
-python scripts/06_train_model.py         # runs on rented GPU
-python scripts/07_evaluate.py
-python scripts/08_demo.py                # optional, local-only, gated on memorization audit
 ```
+[friend] > Bro match kando?
+[ryGPT]  > Match onuila man
 
-## Tests
-```bash
-pytest tests/
+[friend] > Bro nale cricket kalikkan varunnundo?
+[friend] > 6 manikku ground il
+[ryGPT]  > No idea
+[ryGPT]  > Naan kore nyt nokam
 ```
+*The prompts above are made up. The replies are real model output.*
 
-## Setup
+## How it works
+
+1. **Data:** 4 WhatsApp chats (3 one-on-one, 1 group), 622k messages, 341k of them mine. Names, phone numbers, emails and UPI IDs are replaced with placeholders before anything else happens.
+2. **Examples:** every time I reply, the messages I send in a row become one target, and the conversation before it becomes the context. That gives 143k examples, split 90/10 by conversation so the validation chats are never seen in training.
+3. **Training:** a QLoRA fine-tune of Qwen2.5-7B-Instruct.
+   - LoRA rank 16 on all attention and MLP layers, with the base model loaded in 4-bit.
+   - Learning rate 1e-4, effective batch size 32, 1 epoch (4,063 steps).
+   - Ran on Kaggle's free 2× T4 GPUs: about 17.5 hours over two sessions, with automatic resume from the last checkpoint.
+   - The model only learns from my replies. The context is used as input but is never itself a training target.
+
+## Results
+
+All numbers are on held-out validation chats the model never trained on.
+
+**1. Perplexity: how well it predicts my real next message** (lower is better)
+
+| | Base model | Fine-tuned | Change |
+|---|---:|---:|---:|
+| All chats | 2,103 | 27.9 | −98.7% |
+| Group chat | 35,219 | 79.6 | −99.8% |
+
+The base model has almost never seen Manglish chat, so this gap mostly shows how bad it is at it. The group chat is the hardest part for both models.
+
+**2. Style classifier: does it sound like me or like someone else?**
+
+A text classifier (TF-IDF + logistic regression) is trained to tell my messages apart from other people's Manglish. It then judges 51 replies for the same held-out conversations from three sources: the fine-tuned model, the base model, and my actual reply. Every message is cut to its first 8 tokens, so the classifier can't win on length alone.
+
+| Judged as "me" when compared against… | Fine-tuned | Base | My real replies |
+|---|---:|---:|---:|
+| The people I chat with | **88%** | 45% | 57% |
+| Public Manglish YouTube comments | **100%** | 69% | 96% |
+
+- The fine-tuned model scores *higher* than my own replies. It writes a concentrated, average version of my style: my most common fillers and spellings, every time. Real messages vary more.
+- With only 51 replies, each number is roughly ±13 points.
+
+**3. Reply length**
+
+| | Median words per reply |
+|---|---:|
+| My real replies | 3 |
+| Fine-tuned | 3 |
+| Base model | 19 |
+
+**4. Memorization: does it repeat training messages word for word?**
+
+I took 200 training replies and 200 unseen validation replies (each at least 6 words) and generated a reply for each context. A reply is flagged if it overlaps the real one by 80% or more.
+
+| | Checked | Flagged |
+|---|---:|---:|
+| Training replies (seen) | 200 | 0 (0%) |
+| Validation replies (unseen) | 200 | 0 (0%) |
+
+It passes the gate: the model may only be demoed if training replies are copied no more than 5 points more often than unseen ones.
+
+## Limitations
+
+- **The replies are short and often vague.** Almost half of my real replies are 1–2 words ("ok", "aaah", an emoji), so that's what it learned.
+- **It doesn't know my life.** Real replies depend on context the two of us share. The model makes details up instead.
+- **It copies style, not personality.** It sounds like me more than it thinks like me.
+
+## Run it on your own chats
+
+You need Python 3.11+. Training the 7B model needs a GPU with 16 GB or more (Kaggle's free T4s work). Chatting with it works on an 8 GB GPU.
+
+**1. Setup**
 ```bash
 python -m venv .venv
-.venv\Scripts\activate          # Windows
+.venv\Scripts\activate            # Windows  (source .venv/bin/activate on macOS/Linux)
 pip install -r requirements.txt
-# For Phases 6+, install torch with the right CUDA build on the training box:
-# pip install torch --index-url https://download.pytorch.org/whl/cu121
-# pip install bitsandbytes
+pip install torch --index-url https://download.pytorch.org/whl/cu121
+pip install bitsandbytes
 ```
 
+**2. Add your chats.** In WhatsApp, open a chat → ⋮ → More → **Export chat** → **Without media**. Put the `.zip` files in `data/raw/`.
+
+**3. Build the dataset**
+```bash
+python scripts/01_parse_whatsapp.py
+python scripts/02_anonymize.py --self-name "Your WhatsApp Name"
+python scripts/03_build_dataset.py
+python scripts/04_data_stats.py          # check eval/data_stats.md looks right
+```
+Each chat is tagged automatically: one other person makes it a `friend` chat, several make it a `group`.
+
+**4. Train**
+- **Free:** use the Kaggle notebook [kaggle/ryGPT_train_7b.ipynb](kaggle/ryGPT_train_7b.ipynb). The step-by-step guide is in [.docs/KAGGLE_DEPLOY.md](.docs/KAGGLE_DEPLOY.md).
+- **Your own GPU:** run `python scripts/train_7b.py`, or `python scripts/06_train_model.py` for the faster 1.5B model.
+
+Training resumes from the last checkpoint if it's interrupted.
+
+**5. Evaluate**
+```bash
+python scripts/fetch_eval_negatives.py   # builds the "not me" comparison sets
+python scripts/07_evaluate.py --adapter-dir models/lora_adapter_7b --load-4bit
+```
+Results are written to `eval/`.
+
+**6. Chat**
+```bash
+python scripts/chat.py --adapter-dir models/lora_adapter_7b --load-4bit --relationship friend
+```
+You type as the other person and the model replies as you. In the chat:
+- `/rel group` switches to group-chat mode.
+- `/reset` starts a new conversation.
+- `/quit` exits.
+
+Tests: `pytest tests/` (171 tests).
+
 ## Privacy
-Raw chat data, anonymized derivatives, and `name_mapping.json` are gitignored. The model is not released publicly without an explicit memorization audit (see [.docs/DECISIONS.md](.docs/DECISIONS.md) ADR-006).
+
+- Raw chats, the anonymized data, the name mapping and the model are all gitignored, so nothing from the chats is in this repo.
+- The training data was uploaded to Kaggle as a private dataset only for the training run and deleted afterwards.
+- No public model release: a model trained on private conversations can leak them, which is why the memorization audit exists.
+
+## More detail
+
+- [.docs/DECISIONS.md](.docs/DECISIONS.md): every design decision and why
+- [.docs/EVAL_PLAN.md](.docs/EVAL_PLAN.md): eval methodology
+- [.docs/DATA_SCHEMA.md](.docs/DATA_SCHEMA.md): data formats between pipeline steps
