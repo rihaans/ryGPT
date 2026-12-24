@@ -26,8 +26,8 @@ models/lora_adapter/                     + W&B run logs
        ▼  scripts/07_evaluate.py
 eval/{perplexity.md, style_classifier.md, samples.md, memorization.md}
        │
-       ▼  scripts/08_demo.py (optional, local-only)
-gradio app on localhost
+       ▼  scripts/08_demo.py (local-only, gated on memorization.md)
+chat UI on 127.0.0.1
 ```
 
 ## Component responsibilities
@@ -38,6 +38,7 @@ gradio app on localhost
 | `src/anonymize.py`     | Name replacement + regex PII scrub (phones, emails, UPI, URLs, long digit runs). Emits stable name → token mapping. | Pure given a seeded mapping |
 | `src/dataset.py`       | Session segmentation (gap-based), context window construction, relationship tagging, train/val split by session. | Pure given seed |
 | `src/eval.py`          | Perplexity, style classifier training + eval, generation sampling, memorization scoring. | Reads model + data |
+| `src/chat_engine.py`   | Model loading (auto 4-bit) and multi-turn replies, shared by `scripts/chat.py` (terminal) and `scripts/08_demo.py` (browser chat UI). | Reads model |
 | `scripts/0X_*.py`      | Thin CLI wrappers. Argparse, IO, logging. No business logic. | Thin |
 
 ## Why scripts + library split

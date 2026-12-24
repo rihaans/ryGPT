@@ -113,15 +113,22 @@ python scripts/07_evaluate.py --adapter-dir models/lora_adapter_7b --load-4bit
 Results are written to `eval/`.
 
 **6. Chat**
-```bash
-python scripts/chat.py --adapter-dir models/lora_adapter_7b --load-4bit --relationship friend
-```
-You type as the other person and the model replies as you. In the chat:
-- `/rel best_friend` or `/rel group` switches mode.
-- `/reset` starts a new conversation.
-- `/quit` exits.
 
-Tests: `pytest tests/` (171 tests).
+In your browser:
+```bash
+python scripts/08_demo.py
+```
+This opens a chat page at http://127.0.0.1:7860. You type as the other person and the model replies as you, one bubble per message, remembering the conversation. Pick **Best friend**, **Friend** or **Group** at the top. **New chat** starts over. It only runs on your own machine and only starts if the memorization check passed.
+
+Or in the terminal:
+```bash
+python scripts/chat.py --relationship friend
+```
+Use `/rel best_friend` or `/rel group` to switch mode, `/reset` for a new conversation and `/quit` to exit.
+
+Both load `models/lora_adapter_7b` by default (`--adapter-dir` to change) and switch to 4-bit automatically when the model doesn't fit your GPU otherwise. The first message takes a few seconds; after that replies take 1–5 s on an 8 GB laptop GPU.
+
+Tests: `pytest tests/` (183 tests).
 
 ## Privacy
 
