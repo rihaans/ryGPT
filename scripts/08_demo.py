@@ -23,7 +23,8 @@ from src.chat_engine import (
 )
 from src.dataset import SELF_TOKEN
 
-RELATIONSHIP_CHOICES = [("Best friend", "best_friend"), ("Friend", "friend"),
+# Display labels → the relationship tags the model was trained on.
+RELATIONSHIP_CHOICES = [("Girlfriend", "best_friend"), ("Friend", "friend"),
                         ("Group", "group")]
 EXAMPLES = ["Bro match kando?", "Evide aanu?", "Nale free aano?", "Food kazhicho?"]
 
@@ -78,12 +79,12 @@ def build_ui(model, tokenizer, max_new_tokens: int):
         pending = gr.State("")
 
         relationship = gr.Radio(RELATIONSHIP_CHOICES, value="best_friend",
-                                label="Who are you?", container=False)
+                                label="Chat type", info="The reply follows how I text in that kind of chat.")
         chatbot = gr.Chatbot(height=480, show_label=False,
-                             placeholder="Say hi in Manglish 👋")
+                             placeholder="Send a message in Manglish to start the conversation.")
         msg = gr.Textbox(placeholder="Type a message…", show_label=False,
                          submit_btn="Send", autofocus=True)
-        gr.Examples(EXAMPLES, inputs=msg, label="Try")
+        gr.Examples(EXAMPLES, inputs=msg, label="Example messages")
         with gr.Row():
             clear = gr.Button("New chat", size="sm", variant="secondary")
         with gr.Accordion("Settings", open=False):

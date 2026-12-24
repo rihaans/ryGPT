@@ -118,7 +118,7 @@ In your browser:
 ```bash
 python scripts/08_demo.py
 ```
-This opens a chat page at http://127.0.0.1:7860. You type as the other person and the model replies as you, one bubble per message, remembering the conversation. Pick **Best friend**, **Friend** or **Group** at the top. **New chat** starts over. It only runs on your own machine and only starts if the memorization check passed.
+This opens a chat page at http://127.0.0.1:7860. You type as the other person and the model replies as you, one bubble per message, remembering the conversation. Choose the chat type at the top. **New chat** starts over. It only runs on your own machine and only starts if the memorization check passed.
 
 Or in the terminal:
 ```bash
